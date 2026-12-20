@@ -5,12 +5,15 @@ import path from 'node:path';
 import { build } from 'esbuild';
 
 // Ejecuta el servicio real, con almacenamiento aislado; nunca toca datos del navegador.
-const compiled = await build({ entryPoints: ['src/lib/cuentaCorrienteStore.ts'], bundle: true, platform: 'node', format: 'cjs', write: false });
+const compiled = await build({
+  stdin: { contents: `export * from './src/lib/cuentaCorrienteStore'; export { dayKey } from './src/lib/fechas'; export { cuentaCajaDiaId, cuentaCajaGrandeId, cuentaBancoId, loadCuentasDinero } from './src/lib/finance';`, resolveDir: process.cwd() },
+  bundle: true, platform: 'node', format: 'cjs', write: false,
+});
 const service = new Module(path.resolve('tests/cuentaCorriente.compiled.cjs'));
 service.filename = path.resolve('tests/cuentaCorriente.compiled.cjs');
 service.paths = Module._nodeModulePaths(process.cwd());
 service._compile(compiled.outputFiles[0].text, service.filename);
-const { guardarClienteCuenta, pasarPedidoACuenta, registrarPagoCuenta, ajustarCuenta, revertirConsumoCuenta, saldoCliente, loadCuentaCorriente } = service.exports;
+const { guardarClienteCuenta, pasarPedidoACuenta, registrarPagoCuenta, ajustarCuenta, revertirConsumoCuenta, saldoCliente, loadCuentaCorriente, dayKey, cuentaCajaDiaId, cuentaCajaGrandeId, cuentaBancoId, loadCuentasDinero } = service.exports;
 let storage;
 let failKey;
 let pedido;
@@ -38,7 +41,8 @@ beforeEach(async () => {
     request: (_name, action) => { const next = pending.then(action); pending = next.catch(() => {}); return next; },
   } } });
   const now = new Date();
-  const fecha = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  // El día del negocio, como el sistema (de madrugada sigue siendo el de ayer).
+  const fecha = dayKey(now);
   const producto = { id: 'cafe', nombre: 'Café con leche', precio_venta: 2500, receta: [
     { ingrediente_id: 'granos', cantidad: 20 }, { tipo: 'produccion', produccion_id: 'leche', cantidad: 1 },
   ] };
@@ -176,4 +180,52 @@ test('clientes sin documento persisten y pueden editarse conservando su deuda', 
   await pasarPedidoACuenta(args()); await guardarClienteCuenta({ ...cliente, nombre: 'Ana editada', telefono: '123' });
   assert.equal(loadCuentaCorriente().clientes.length, 1); assert.equal(saldoCliente(cliente.id), 2500);
   assert.equal(loadCuentaCorriente().clientes[0].nombre, 'Ana editada');
+});
+
+
+// ---------- A dónde entra la plata de un pago de cuenta corriente ----------
+const saldoDe = id => loadCuentasDinero().find(c => c.id === id)?.saldo || 0;
+const conDeuda = async () => { await pasarPedidoACuenta(args()); };
+
+test('efectivo a la caja del día: entra al cajón y suma al arqueo (como siempre)', async () => {
+  await conDeuda();
+  const antes = saldoDe(cuentaCajaDiaId);
+  await pago(1000, { destino: 'caja_dia' });
+  assert.equal(saldoDe(cuentaCajaDiaId) - antes, 1000);
+  assert.equal(get(key.caja)[0].monto_esperado_efectivo, 1100);
+  assert.equal(get(key.caja)[0].cobros_cuenta_corriente, 1000);
+  assert.equal(loadCuentaCorriente().movimientos.at(-1).cuenta_id, cuentaCajaDiaId);
+});
+
+test('efectivo a la caja grande: baja la deuda, entra a la caja grande y no toca el cajón ni el arqueo', async () => {
+  await conDeuda();
+  const grande = saldoDe(cuentaCajaGrandeId);
+  const cajaAntes = JSON.stringify(get(key.caja));
+  await pago(1000, { destino: 'caja_grande' });
+  assert.equal(saldoCliente(cliente.id), 1500);
+  assert.equal(saldoDe(cuentaCajaGrandeId) - grande, 1000);
+  assert.equal(JSON.stringify(get(key.caja)), cajaAntes, 'la caja del día no cambia');
+  const mov = loadCuentaCorriente().movimientos.at(-1);
+  assert.equal(mov.cuenta_id, cuentaCajaGrandeId);
+  assert.equal(mov.caja_id, undefined);
+});
+
+test('con la caja cerrada: el efectivo va a la caja grande y la transferencia al banco; al cajón no se puede', async () => {
+  await conDeuda();
+  put(key.caja, get(key.caja).map(c => ({ ...c, estado: 'cerrada' })));
+  await assert.rejects(pago(500, { destino: 'caja_dia' }), /caja del día está cerrada/);
+  assert.equal(saldoCliente(cliente.id), 2500, 'no se registró nada');
+  await pago(500, { destino: 'caja_grande' });
+  const banco = saldoDe(cuentaBancoId);
+  await pago(700, { id: 'pago-2', metodo: 'transferencia' });
+  assert.equal(saldoDe(cuentaBancoId) - banco, 700);
+  assert.equal(saldoCliente(cliente.id), 1300);
+});
+
+test('si la caja quedó abierta después de la hora de corte, igual se puede registrar al cajón', async () => {
+  await conDeuda();
+  // La caja es de ayer (la jornada ya cambió) pero sigue abierta: Cobros la usa, cuenta corriente también.
+  put(key.caja, get(key.caja).map(c => ({ ...c, fecha: '2000-01-01' })));
+  await pago(1000, { destino: 'caja_dia' });
+  assert.equal(get(key.caja)[0].monto_esperado_efectivo, 1100);
 });

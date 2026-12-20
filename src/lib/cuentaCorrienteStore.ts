@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { MetodoPago, Pedido } from './types';
 import { loadDemoPedidos, saveDemoPedidos } from './demoStore';
 import { loadCajasDiarias, saveCajasDiarias } from './cajaStore';
-import { cuentaBancoId, cuentaCajaDiaId, registrarEntradaCuenta } from './finance';
+import { cuentaBancoId, cuentaCajaDiaId, cuentaCajaGrandeId, registrarEntradaCuenta } from './finance';
+import { cajaAbiertaActual } from './esperadoCaja';
 import { loadMesas, saveMesas } from './mesasStore';
 import { descontarStockPorVenta, reponerStockPorVenta } from './ventasStock';
 import { registrarSalidaCuenta } from './finance';
@@ -37,7 +38,12 @@ export interface MovimientoCuenta {
   pedido?: Pedido;
   metodo_pago?: MedioCobroCuenta;
   caja_id?: string;
+  /** A qué cuenta entró la plata (caja del día, caja grande o banco). Las devoluciones salen de ahí. */
+  cuenta_id?: string;
 }
+
+/** Un pago en efectivo entra al cajón (caja del día) o a la caja grande (ej: se lo dieron al dueño fuera del turno). */
+export type DestinoEfectivo = 'caja_dia' | 'caja_grande';
 interface CuentaStore { clientes: ClienteCuenta[]; movimientos: MovimientoCuenta[] }
 export const cuentaCorrienteStorageKey = 'restaurant-cuenta-corriente';
 const eventName = 'restaurant-cuenta-corriente-updated';
@@ -108,11 +114,16 @@ export const guardarClienteCuenta = (cliente: ClienteCuenta) => transaccionCuent
   return limpio;
 });
 
+/** La caja abierta: la de la jornada, o la que quedó abierta (misma regla que Cobros, aunque pasen las 5). */
+const cajaAbierta = () => cajaAbiertaActual(loadCajasDiarias(), dayKey());
 const cajaActual = () => {
-  const caja = loadCajasDiarias().find(c => c.fecha === dayKey() && c.estado === 'abierta');
+  const caja = cajaAbierta();
   if (!caja) throw new Error('Abrí la caja del día antes de registrar la operación.');
   return caja;
 };
+
+/** Hay una caja abierta para cobrar al cajón. */
+export const hayCajaAbierta = () => Boolean(cajaAbierta());
 
 const ingresarPago = (monto: number, metodo: MedioCobroCuenta, nombre: string, cajaId: string) => {
   if (!Object.prototype.hasOwnProperty.call(mediosCobroCuenta, metodo)) throw new Error('Seleccioná un medio de pago válido.');
@@ -161,7 +172,8 @@ export const pasarPedidoACuenta = (args: {
   if (anticipo > 0) {
     ingresarPago(anticipo, args.metodo, cliente.nombre, caja.id);
     nuevos.push({ id: `anticipo-${pedido.id}`, cliente_id: cliente.id, tipo: 'pago', monto: anticipo,
-      descripcion: 'Pago inicial del consumo', metodo_pago: args.metodo, responsable: args.responsable, created_at: ahora, caja_id: caja.id });
+      descripcion: 'Pago inicial del consumo', metodo_pago: args.metodo, responsable: args.responsable, created_at: ahora, caja_id: caja.id,
+      cuenta_id: args.metodo === 'efectivo' ? cuentaCajaDiaId : cuentaBancoId });
   }
   save({ ...data, movimientos: [...data.movimientos, ...nuevos] });
   saveDemoPedidos(pedidos.map(p => p.id === pedido.id ? cerrado : p));
@@ -173,6 +185,8 @@ export const pasarPedidoACuenta = (args: {
 
 export const registrarPagoCuenta = (args: {
   id: string; cliente_id: string; monto: number; metodo: MedioCobroCuenta; responsable: string; nota: string;
+  /** Solo para efectivo: si entra al cajón de la caja del día (por defecto) o a la caja grande. */
+  destino?: DestinoEfectivo;
 }) => transaccionCuenta(() => {
   const data = loadCuentaCorriente();
   if (data.movimientos.some(m => m.id === args.id)) return;
@@ -180,11 +194,36 @@ export const registrarPagoCuenta = (args: {
   if (!cliente) throw new Error('El cliente no existe.');
   const monto = dinero(args.monto);
   if (!Number.isFinite(monto) || monto <= 0 || monto > saldoCliente(cliente.id, data.movimientos)) throw new Error('Ingresá un pago mayor a cero y que no supere la deuda.');
-  const caja = cajaActual();
-  ingresarPago(monto, args.metodo, cliente.nombre, caja.id);
+  if (!Object.prototype.hasOwnProperty.call(mediosCobroCuenta, args.metodo)) throw new Error('Seleccioná un medio de pago válido.');
+  const efectivo = args.metodo === 'efectivo';
+  const aCajaGrande = efectivo && args.destino === 'caja_grande';
+  const caja = cajaAbierta();
+  let cajaId: string | undefined;
+  let cuentaId: string;
+  if (aCajaGrande) {
+    // Efectivo que no pasa por el cajón: no toca la caja del día ni su arqueo.
+    cuentaId = cuentaCajaGrandeId;
+    registrarEntradaCuenta({ cuenta_id: cuentaId, monto, origen: 'cobro_cuenta_corriente',
+      descripcion: `Cobro de cuenta corriente: ${cliente.nombre} (Efectivo a caja grande)` });
+  } else if (efectivo) {
+    if (!caja) throw new Error('La caja del día está cerrada. Para registrar este efectivo, elegí "Caja grande" o abrí la caja.');
+    cajaId = caja.id;
+    cuentaId = cuentaCajaDiaId;
+    ingresarPago(monto, args.metodo, cliente.nombre, caja.id);
+  } else if (caja) {
+    // Transferencia o tarjeta con la caja abierta: suma a los cobros del día y entra al banco (como siempre).
+    cajaId = caja.id;
+    cuentaId = cuentaBancoId;
+    ingresarPago(monto, args.metodo, cliente.nombre, caja.id);
+  } else {
+    // Con la caja cerrada, igual se registra: entra directo al banco.
+    cuentaId = cuentaBancoId;
+    registrarEntradaCuenta({ cuenta_id: cuentaId, monto, origen: 'cobro_cuenta_corriente',
+      descripcion: `Cobro de cuenta corriente: ${cliente.nombre} (${mediosCobroCuenta[args.metodo]})` });
+  }
   save({ ...data, movimientos: [...data.movimientos, { id: args.id, cliente_id: cliente.id, tipo: 'pago', monto,
     descripcion: args.nota.trim() || 'Pago de cuenta corriente', metodo_pago: args.metodo, responsable: args.responsable,
-    caja_id: caja.id, created_at: new Date().toISOString() }] });
+    ...(cajaId ? { caja_id: cajaId } : {}), cuenta_id: cuentaId, created_at: new Date().toISOString() }] });
 });
 
 export const ajustarCuenta = (args: { id: string; cliente_id: string; monto: number; motivo: string; responsable: string }) => transaccionCuenta(() => {
@@ -240,7 +279,7 @@ export const revertirConsumoCuenta = (args: { pedidoId: string; responsable: str
   anticipos.forEach(pago => {
     if (!pago.metodo_pago) return;
     registrarSalidaCuenta({
-      cuenta_id: pago.metodo_pago === 'efectivo' ? cuentaCajaDiaId : cuentaBancoId,
+      cuenta_id: pago.cuenta_id || (pago.metodo_pago === 'efectivo' ? cuentaCajaDiaId : cuentaBancoId),
       monto: pago.monto,
       origen: 'ajuste',
       descripcion: `Anulación de anticipo de cuenta corriente: ${args.pedidoId}`,

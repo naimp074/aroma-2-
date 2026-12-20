@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import { BookOpen, Plus, Search, X, Pencil, Wallet } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { ajustarCuenta, guardarClienteCuenta, mediosCobroCuenta, registrarPagoCuenta, revertirConsumoCuenta, saldoCliente, useCuentaCorriente } from '../lib/cuentaCorrienteStore';
-import type { ClienteCuenta, MedioCobroCuenta } from '../lib/cuentaCorrienteStore';
+import { ajustarCuenta, guardarClienteCuenta, hayCajaAbierta, mediosCobroCuenta, registrarPagoCuenta, revertirConsumoCuenta, saldoCliente, useCuentaCorriente } from '../lib/cuentaCorrienteStore';
+import type { ClienteCuenta, DestinoEfectivo, MedioCobroCuenta } from '../lib/cuentaCorrienteStore';
 import { nuevoId } from '../lib/ids';
 import { DetalleItem } from '../components/OpcionesProducto';
 
@@ -20,6 +20,10 @@ export default function CuentaCorriente() {
   const [operacion, setOperacion] = useState<'pago' | 'ajuste' | null>(null);
   const [monto, setMonto] = useState('');
   const [metodo, setMetodo] = useState<MedioCobroCuenta>('efectivo');
+  const [destino, setDestino] = useState<DestinoEfectivo>('caja_dia');
+  // Con la caja cerrada, el efectivo solo puede ir a la caja grande.
+  const cajaAbierta = hayCajaAbierta();
+  const destinoElegido: DestinoEfectivo = cajaAbierta ? destino : 'caja_grande';
   const [motivo, setMotivo] = useState('');
   const [sentido, setSentido] = useState('restar');
   const [error, setError] = useState('');
@@ -104,7 +108,7 @@ export default function CuentaCorriente() {
       <form className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90dvh] overflow-auto" onSubmit={e => {
         e.preventDefault();
         if (draft) { const nuevo = draft; void ejecutar(async () => { await guardarClienteCuenta(nuevo); setSelectedId(nuevo.id); }, 'Cliente guardado.'); }
-        else if (cliente && operacion === 'pago') void ejecutar(() => registrarPagoCuenta({ id: operationId.current, cliente_id: cliente.id, monto: Number(monto), metodo, responsable, nota: motivo }), 'Pago registrado. La deuda y la caja ya están actualizadas.');
+        else if (cliente && operacion === 'pago') void ejecutar(() => registrarPagoCuenta({ id: operationId.current, cliente_id: cliente.id, monto: Number(monto), metodo, responsable, nota: motivo, destino: destinoElegido }), destinoElegido === 'caja_grande' && metodo === 'efectivo' ? 'Pago registrado. La deuda bajó y el efectivo entró a la caja grande.' : 'Pago registrado. La deuda y la caja ya están actualizadas.');
         else if (cliente && hasRole('admin', 'encargado')) void ejecutar(() => ajustarCuenta({ id: operationId.current, cliente_id: cliente.id, monto: Number(monto) * (sentido === 'restar' ? -1 : 1), motivo, responsable }), 'Ajuste registrado en el historial.');
       }}>
         <div className="flex justify-between p-5 border-b border-slate-100"><h3 className="font-bold text-slate-800">{draft ? 'Datos del cliente' : operacion === 'pago' ? 'Registrar pago' : 'Ajustar saldo'}</h3><button type="button" disabled={busy} aria-label="Cerrar formulario" onClick={() => { setDraft(null); setOperacion(null); }}><X size={20} /></button></div>
@@ -114,6 +118,28 @@ export default function CuentaCorriente() {
             {operacion === 'ajuste' && <><p className="text-sm text-slate-500">La corrección queda registrada con su motivo. No mueve dinero ni modifica el stock consumido.</p><label className="block text-sm space-y-1"><span>Tipo de ajuste</span><select value={sentido} onChange={e => setSentido(e.target.value)} className={inputClass}><option value="restar">Reducir deuda</option><option value="sumar">Aumentar deuda</option></select></label></>}
             <label className="block text-sm space-y-1"><span>Importe $</span><input required type="number" min="0.01" step="0.01" max={operacion === 'pago' || sentido === 'restar' ? saldo : undefined} value={monto} onChange={e => setMonto(e.target.value)} className={inputClass} /></label>
             {operacion === 'pago' && <label className="block text-sm space-y-1"><span>Medio de pago</span><select value={metodo} onChange={e => setMetodo(e.target.value as MedioCobroCuenta)} className={inputClass}>{Object.entries(mediosCobroCuenta).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>}
+            {operacion === 'pago' && metodo === 'efectivo' && (
+              <fieldset className="space-y-1.5">
+                <legend className="text-sm">¿Dónde entra la plata?</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {([['caja_dia', 'Caja del día', 'Al cajón: suma al arqueo'], ['caja_grande', 'Caja grande', 'No pasa por el cajón']] as const).map(([id, label, ayuda]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={destinoElegido === id}
+                      disabled={id === 'caja_dia' && !cajaAbierta}
+                      onClick={() => setDestino(id)}
+                      className={`rounded-xl border-2 px-3 py-2 text-left text-sm disabled:opacity-40 ${destinoElegido === id ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-slate-100 text-slate-600'}`}
+                    >
+                      <span className="block font-semibold">{label}</span>
+                      <span className="block text-xs opacity-80">{ayuda}</span>
+                    </button>
+                  ))}
+                </div>
+                {!cajaAbierta && <p className="text-xs text-slate-500">La caja del día está cerrada: el efectivo va a la caja grande.</p>}
+              </fieldset>
+            )}
+            {operacion === 'pago' && metodo !== 'efectivo' && <p className="text-xs text-slate-500">Entra al banco{cajaAbierta ? ' y suma a los cobros del día' : ' (la caja del día está cerrada)'}.</p>}
             <label className="block text-sm space-y-1"><span>{operacion === 'ajuste' ? 'Motivo del ajuste *' : 'Observaciones (opcional)'}</span><textarea required={operacion === 'ajuste'} value={motivo} onChange={e => setMotivo(e.target.value)} className={inputClass} /></label>
           </>}
           {error && <p role="alert" className="p-3 text-sm bg-red-50 text-red-700 rounded-xl">{error}</p>}
