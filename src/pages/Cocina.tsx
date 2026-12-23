@@ -197,14 +197,14 @@ export default function Cocina() {
           <Bell className="text-blue-600" size={20} />
           <div>
             <p className="text-xl font-bold text-blue-800">{activeOrders.length}</p>
-            <p className="text-xs text-blue-600">Comandas activas</p>
+            <p className="text-xs text-blue-600">Pedidos activos</p>
           </div>
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-slate-800">Comandas Activas</h2>
+          <h2 className="font-semibold text-slate-800">Pedidos en cocina</h2>
           {!pantallaPrendida && (
             <p className="text-xs text-amber-700 mt-0.5" title="Este navegador no deja mantener la pantalla prendida: configurá el equipo para que no se apague.">
               Esta pantalla se puede apagar sola: si se apaga, las comandas llegan recién al prenderla.
@@ -215,10 +215,10 @@ export default function Cocina() {
               type="button"
               onClick={() => setVerDemoras(true)}
               className={`block text-left text-xs mt-0.5 underline decoration-dotted underline-offset-2 hover:text-slate-800 ${demoras.promedio > 10 ? 'text-amber-700' : 'text-slate-500'}`}
-              title={`Desde que la moza toca "Enviar a cocina" hasta que llega a este equipo. Últimos ${demoras.cantidad} envíos. Si los relojes de los equipos no coinciden puede salir corrido unos segundos.`}
+              title={`Desde que se manda a cocina hasta que llega a este equipo. Últimos ${demoras.cantidad} envíos. Si los relojes de los equipos no coinciden puede salir corrido unos segundos.`}
             >
               Llegan en {demoras.promedio.toLocaleString('es-AR')} s en promedio · la más lenta {demoras.peor.segundos.toLocaleString('es-AR')} s
-              {demoras.peor.mesa ? ` (mesa ${demoras.peor.mesa})` : ''} · ver comanda por comanda
+              {demoras.peor.mesa ? ` (mesa ${demoras.peor.mesa})` : ''} · ver uno por uno
             </button>
           )}
         </div>
@@ -252,7 +252,7 @@ export default function Cocina() {
         <div className="flex-1 bg-white rounded-2xl border border-slate-200 flex items-center justify-center text-slate-400">
           <div className="text-center">
             <ChefHat size={48} className="mx-auto mb-3 opacity-20" />
-            <p className="text-lg font-medium">Sin comandas pendientes</p>
+            <p className="text-lg font-medium">Sin pedidos pendientes</p>
             <p className="text-sm">La cocina está al día</p>
           </div>
         </div>
@@ -317,7 +317,7 @@ export default function Cocina() {
                     <span className="text-lg font-bold text-slate-800">{etiquetaPedido(pedido)}</span>
                     {canalDe(pedido) === 'salon'
                       ? <span className="text-sm text-slate-500 ml-2">{pedido.empleado?.nombre}</span>
-                      : <span className={`text-[11px] font-semibold ml-2 px-1.5 py-0.5 rounded ${colorCanal[canalDe(pedido)]}`}>{pedido.externo?.tipo_entrega === 'delivery_plataforma' ? 'Lo retira PedidosYa' : pedido.direccion_entrega ? 'Delivery' : 'Retira en el local'}</span>}
+                      : <span className={`text-[11px] font-semibold ml-2 px-1.5 py-0.5 rounded ${colorCanal[canalDe(pedido)]}`}>{pedido.externo?.tipo_entrega === 'delivery_plataforma' ? 'Lo retira PedidosYa' : pedido.solo_cocina ? 'Mostrador' : pedido.direccion_entrega ? 'Delivery' : 'Retira en el local'}</span>}
                     {pedido.observaciones && <p className="text-sm font-medium text-amber-700 mt-0.5">* {pedido.observaciones}</p>}
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
@@ -387,7 +387,7 @@ export default function Cocina() {
                 <p className="mt-1 text-base text-slate-600">
                   {canalDe(abierta) === 'salon'
                     ? abierta.empleado?.nombre && `Moza/o: ${abierta.empleado.nombre}`
-                    : abierta.externo?.tipo_entrega === 'delivery_plataforma' ? 'Lo retira PedidosYa' : abierta.direccion_entrega ? 'Delivery' : 'Retira en el local'}
+                    : abierta.externo?.tipo_entrega === 'delivery_plataforma' ? 'Lo retira PedidosYa' : abierta.solo_cocina ? 'Mostrador' : abierta.direccion_entrega ? 'Delivery' : 'Retira en el local'}
                 </p>
                 {abierta.observaciones && (
                   <p className="mt-2 rounded-xl bg-amber-100 px-3 py-2 text-lg font-semibold text-amber-900">* {abierta.observaciones}</p>

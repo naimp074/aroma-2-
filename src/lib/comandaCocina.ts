@@ -121,11 +121,15 @@ const titulos: Record<TipoComanda, string> = {
 const quienLleva = (pedido: Pedido) => {
   if (canalDe(pedido) === 'salon') return pedido.empleado?.nombre ? `Moza/o: ${pedido.empleado.nombre}` : '';
   if (pedido.externo?.tipo_entrega === 'delivery_plataforma') return 'Lo retira PedidosYa';
+  if (pedido.solo_cocina) return pedido.empleado?.nombre ? `Caja: ${pedido.empleado.nombre}` : 'Mostrador';
   return pedido.direccion_entrega ? 'Delivery' : 'Retira en el local';
 };
 
+/** El nombre puesto en Configuración: en una cocina que atiende a dos locales dice de cuál es el pedido. */
+const nombreCargado = () => leer<{ nombre?: string }>('restaurant-config-local', {})?.nombre?.trim() || '';
+
 /** La comanda en papel: grande, sin precios, con las entradas separadas de los principales. */
-export const htmlComanda = (comanda: ComandaAImprimir, catalogo: Producto[] = [], ahora = new Date()) => {
+export const htmlComanda = (comanda: ComandaAImprimir, catalogo: Producto[] = [], ahora = new Date(), local = nombreCargado()) => {
   const { pedido, items, tipo } = comanda;
   const renglon = (item: PedidoItem) => {
     const detalle = [textoOpciones(item.opciones), item.observaciones ? `* ${item.observaciones}` : ''].filter(Boolean).join(' · ');
@@ -138,6 +142,7 @@ export const htmlComanda = (comanda: ComandaAImprimir, catalogo: Producto[] = []
       @page { margin: 0; }
       body { margin: 0; padding: 8px; font-family: Arial, sans-serif; color: #000; }
       .comanda { width: 72mm; }
+      .local { text-align: center; font-size: 15px; font-weight: 900; border: 2px solid #000; padding: 2px; margin-bottom: 4px; }
       .tipo { text-align: center; font-size: 16px; font-weight: 900; }
       .mesa { text-align: center; font-size: 26px; font-weight: 900; margin: 4px 0; }
       .row { display: flex; justify-content: space-between; font-size: 12px; }
@@ -149,6 +154,7 @@ export const htmlComanda = (comanda: ComandaAImprimir, catalogo: Producto[] = []
       .obs { font-size: 14px; font-weight: 700; margin-top: 6px; }
       ${estiloSeccionTicket}
     </style></head><body><div class="comanda">
+      ${local ? `<div class="local">${escaparHtml(local)}</div>` : ''}
       <div class="tipo">${titulos[tipo]}</div>
       <div class="mesa">${escaparHtml(etiquetaPedido(pedido))}</div>
       <div class="row"><span>${escaparHtml(extra)}</span><span>${ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span></div>

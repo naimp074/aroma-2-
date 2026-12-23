@@ -232,7 +232,7 @@ export default function Reportes() {
           <BarChart3 size={36} className="mx-auto text-slate-300 mb-3" />
           <h3 className="font-semibold text-slate-800">Todavía no hay ventas para analizar</h3>
           <p className="text-sm text-slate-500 mt-1.5 max-w-lg mx-auto">
-            Los reportes se arman con las comandas que vayas cobrando. En cuanto registres la primera
+            Los reportes se arman con las ventas que vayas cobrando. En cuanto registres la primera
             venta vas a ver acá la evolución, el ticket promedio, el margen y los productos que más
             salen.
           </p>
@@ -265,8 +265,8 @@ export default function Reportes() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <MetricCard label="Ventas Totales" value={`$${totalVentas.toLocaleString('es-AR')}`} sub="incluye ventas a cuenta" />
-        <MetricCard label="Comandas" value={String(totalPedidos)} sub="comandas" />
-        <MetricCard label="Ticket Promedio" value={`$${ticketPromedio.toLocaleString('es-AR')}`} sub="por comanda" />
+        <MetricCard label="Ventas cobradas" value={String(totalPedidos)} sub="ventas" />
+        <MetricCard label="Ticket Promedio" value={`$${ticketPromedio.toLocaleString('es-AR')}`} sub="por venta" />
         <MetricCard label="Margen Bruto" value={`${margenBruto}%`} sub="rentabilidad" />
       </div>
 
@@ -298,7 +298,7 @@ export default function Reportes() {
                   style={{ height: `${(d.valor / maxVenta) * 100}%`, minHeight: '4px' }}
                 >
                   <div className="absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-xs px-2 py-1.5 rounded-lg whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none">
-                    <div>{d.pedidos} comandas</div>
+                    <div>{d.pedidos} ventas</div>
                     <div className="font-bold">${d.valor.toLocaleString('es-AR')}</div>
                   </div>
                 </div>
@@ -340,7 +340,7 @@ export default function Reportes() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <h3 className="font-semibold text-slate-800 mb-1">Horarios de Mayor Movimiento</h3>
-          <p className="text-sm text-slate-500 mb-4">Comandas por franja horaria</p>
+          <p className="text-sm text-slate-500 mb-4">Ventas por franja horaria</p>
           {horariosPico.length > 0 ? (
             <>
               <div className="flex items-end gap-1.5 h-32">
@@ -353,7 +353,7 @@ export default function Reportes() {
                         minHeight: '4px',
                         background: h.pedidos === maxHorario ? '#f59e0b' : h.pedidos > maxHorario * 0.7 ? '#fb923c' : '#94a3b8',
                       }}
-                      title={`${h.hora}: ${h.pedidos} comandas`}
+                      title={`${h.hora}: ${h.pedidos} ventas`}
                     />
                     <span className="text-xs text-slate-400" style={{ fontSize: '9px' }}>{h.hora.split('-')[0]}</span>
                   </div>
@@ -361,12 +361,12 @@ export default function Reportes() {
               </div>
               {franjaPico && (
                 <div className="mt-3 p-3 bg-amber-50 border border-amber-100 rounded-xl text-xs text-amber-700">
-                  Pico máximo: {franjaPico.hora}hs con {franjaPico.pedidos} comandas
+                  Pico máximo: {franjaPico.hora}hs con {franjaPico.pedidos} ventas
                 </div>
               )}
             </>
           ) : (
-            <p className="text-sm text-slate-400">Sin comandas en este período.</p>
+            <p className="text-sm text-slate-400">Sin ventas en este período.</p>
           )}
         </div>
 
@@ -465,13 +465,13 @@ export default function Reportes() {
                       <span className="text-sm font-medium text-slate-700 truncate">{e.nombre}</span>
                       <span className="text-sm font-bold text-slate-800">${e.ventas.toLocaleString('es-AR')}</span>
                     </div>
-                    <span className="text-xs text-slate-400">{e.pedidos} comandas</span>
+                    <span className="text-xs text-slate-400">{e.pedidos} ventas</span>
                   </div>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-sm text-slate-400">Sin comandas asignadas en este período.</p>
+            <p className="text-sm text-slate-400">Sin ventas asignadas en este período.</p>
           )}
         </div>
       </div>

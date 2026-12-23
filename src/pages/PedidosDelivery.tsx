@@ -85,7 +85,7 @@ export default function PedidosDelivery() {
 
   const hoy = dayKey();
   const lista = useMemo(() => pedidos
-    .filter(p => canalDe(p) !== 'salon')
+    .filter(p => canalDe(p) !== 'salon' && !p.venta_directa && !p.solo_cocina)
     .filter(p => filtro === 'todos' || canalDe(p) === filtro)
     .filter(p => (verCerrados ? !pedidoAbierto(p) && dayKey(p.hora_cierre || p.updated_at) === hoy : pedidoAbierto(p)))
     // Primero lo que espera confirmación de PedidosYa, después por antigüedad.
@@ -95,7 +95,7 @@ export default function PedidosDelivery() {
       return pa - pb || a.hora_apertura.localeCompare(b.hora_apertura);
     }), [pedidos, filtro, verCerrados, hoy]);
 
-  const cuenta = (canal: Filtro) => pedidos.filter(p => canalDe(p) !== 'salon' && pedidoAbierto(p) && (canal === 'todos' || canalDe(p) === canal)).length;
+  const cuenta = (canal: Filtro) => pedidos.filter(p => canalDe(p) !== 'salon' && !p.venta_directa && !p.solo_cocina && pedidoAbierto(p) && (canal === 'todos' || canalDe(p) === canal)).length;
 
   return (
     <div className="space-y-4">

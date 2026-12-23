@@ -21,6 +21,9 @@ export const numeroComanda = (pedidoId: string) => pedidoId.replace(/^ped-/, '')
 
 export const etiquetaPedido = (pedido?: Pedido | null): string => {
   if (!pedido) return 'Pedido';
+  if (pedido.venta_directa) return `Venta ${numeroComanda(pedido.id)}`;
+  // El mismo número que lleva el ticket del cliente.
+  if (pedido.solo_cocina) return `Venta ${numeroComanda(pedido.venta_id || pedido.id)}${pedido.cliente_nombre ? ` · ${pedido.cliente_nombre}` : ''}`;
   const canal = canalDe(pedido);
   if (canal === 'salon') {
     if (!pedido.mesa) return 'Mesa';

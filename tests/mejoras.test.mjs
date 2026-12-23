@@ -65,7 +65,10 @@ test('el inicio de jornada agrupa la madrugada con el día anterior', () => {
 
 test('cada rol solo entra a sus pantallas aunque escriba la dirección', () => {
   assert.equal(api.puedeVerPagina('moza', 'caja'), false);
-  assert.equal(api.puedeVerPagina('moza', 'ventas'), true);
+  assert.equal(api.puedeVerPagina('moza', 'ventas'), false, 'sin comandas');
+  assert.equal(api.puedeVerPagina('admin', 'mesas'), false);
+  assert.equal(api.puedeVerPagina('cocina', 'cocina'), true);
+  assert.equal(api.puedeVerPagina('cajero', 'cobros'), true);
   assert.equal(api.puedeVerPagina('cocina', 'reportes'), false);
   assert.equal(api.puedeVerPagina('cajero', 'cuenta_corriente'), true);
   assert.equal(api.puedeVerPagina('cajero', 'stock'), false);

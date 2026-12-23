@@ -285,6 +285,11 @@ export interface Pedido {
   items?: PedidoItem[];
   /** Sin canal es una comanda de salón (los pedidos guardados antes de existir los canales). */
   canal?: CanalPedido;
+  /** La cargó y la cobra la cajera en Cobros: no es una comanda ni pasa por cocina (ver ventaDirecta.ts). */
+  venta_directa?: boolean;
+  /** Pedido solo para cocina, sin precios, de una venta directa ya cobrada (ver pedidoCocina.ts). */
+  solo_cocina?: boolean;
+  venta_id?: string;
   cliente_nombre?: string;
   cliente_telefono?: string;
   direccion_entrega?: string;
@@ -424,6 +429,8 @@ export interface PedidoItem {
   sin_enviar?: boolean;
   /** Anulado después de salir de cocina: quién y por qué. */
   anulado_por?: string;
+  /** En un pedido de cocina: de qué producto de la venta salió. */
+  venta_item_id?: string;
   motivo_anulacion?: string;
   /** Precio que tenía antes de que se lo cambiaran a mano en la comanda (el de la carta). */
   precio_original?: number;

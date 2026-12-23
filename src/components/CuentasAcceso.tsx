@@ -131,6 +131,9 @@ const roles: { id: Rol; label: string }[] = [
   { id: 'cocina', label: 'Cocina' },
 ];
 
+/** Sin comandas no se dan de alta mozas; las cuentas que ya tienen ese rol lo siguen mostrando. */
+const rolesPara = (actual?: Rol) => roles.filter(rol => rol.id !== 'moza' || rol.id === actual);
+
 const campo = 'w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-amber-400';
 
 function SelectorPantallas({ rol, paginas, onChange }: { rol: Rol; paginas: PageId[]; onChange: (paginas: PageId[]) => void }) {
@@ -158,7 +161,7 @@ function SelectorPantallas({ rol, paginas, onChange }: { rol: Rol; paginas: Page
 }
 
 // usuarioTocado: mientras no lo edite a mano, el usuario se arma solo con el nombre.
-const formularioVacio = { nombre: '', apellido: '', usuario: '', usuarioTocado: false, password: '', rol: 'moza' as Rol, paginas: paginasPorDefecto('moza') };
+const formularioVacio = { nombre: '', apellido: '', usuario: '', usuarioTocado: false, password: '', rol: 'cajero' as Rol, paginas: paginasPorDefecto('cajero') };
 
 /** Un usuario ("juan") o, si alguien prefiere, un email. */
 const accesoValido = (texto: string) => (texto.includes('@')
@@ -293,14 +296,14 @@ export default function CuentasAcceso() {
                   <p className="text-xs text-slate-500">{accesoDeCuenta(cuenta.email)}</p>
                 </div>
                 <select
-                  value={rolElegido[cuenta.id] || 'moza'}
+                  value={rolElegido[cuenta.id] || 'cajero'}
                   onChange={e => setRolElegido(prev => ({ ...prev, [cuenta.id]: e.target.value as Rol }))}
                   className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-amber-400"
                 >
-                  {roles.map(rol => <option key={rol.id} value={rol.id}>{rol.label}</option>)}
+                  {rolesPara().map(rol => <option key={rol.id} value={rol.id}>{rol.label}</option>)}
                 </select>
                 <button
-                  onClick={() => void actualizar(cuenta, { rol: rolElegido[cuenta.id] || 'moza', activo: true })}
+                  onClick={() => void actualizar(cuenta, { rol: rolElegido[cuenta.id] || 'cajero', activo: true })}
                   className="flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-white text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
                 >
                   <UserCheck size={14} />Aprobar
@@ -352,7 +355,7 @@ export default function CuentasAcceso() {
                   onChange={e => cambiarRol(cuenta, e.target.value as Rol)}
                   className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:border-amber-400 disabled:bg-slate-50"
                 >
-                  {roles.map(rol => <option key={rol.id} value={rol.id}>{rol.label}</option>)}
+                  {rolesPara(cuenta.rol).map(rol => <option key={rol.id} value={rol.id}>{rol.label}</option>)}
                 </select>
                 <button
                   disabled={esYo}
@@ -455,7 +458,7 @@ export default function CuentasAcceso() {
                   }}
                   className={`${campo} bg-white`}
                 >
-                  {roles.map(rol => <option key={rol.id} value={rol.id}>{rol.label}</option>)}
+                  {rolesPara().map(rol => <option key={rol.id} value={rol.id}>{rol.label}</option>)}
                 </select>
               </div>
               <div>

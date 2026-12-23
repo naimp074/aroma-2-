@@ -40,12 +40,18 @@ export const rolesPorPagina: Record<PageId, Rol[]> = {
   configuracion: gestion,
 };
 
-export const puedeVerPagina = (rol: Rol, pagina: PageId) => rolesPorPagina[pagina].includes(rol);
+/**
+ * Este sistema vende directo desde Cobros: no se usan comandas ni mesas. Las pantallas siguen en el
+ * código; para volver a usarlas alcanza con sacarlas de esta lista.
+ */
+export const pantallasSinUso: PageId[] = ['ventas', 'pedidos', 'mesas'];
+
+export const puedeVerPagina = (rol: Rol, pagina: PageId) => !pantallasSinUso.includes(pagina) && rolesPorPagina[pagina].includes(rol);
 
 export const paginaInicial = (rol: Rol): PageId => {
-  if (rol === 'moza') return 'ventas';
+  if (rol === 'cajero') return 'cobros';
   if (rol === 'cocina') return 'cocina';
-  if (rol === 'cajero') return 'caja';
+  if (rol === 'moza') return 'pedidos_delivery';
   return 'dashboard';
 };
 
@@ -72,20 +78,23 @@ export const pantallasElegibles: { label: string; paginas: PageId[]; roles?: Rol
   { label: 'Configuración', paginas: ['configuracion'] },
 ];
 
-export const pantallasDelRol = (rol: Rol) => pantallasElegibles.filter(p => !p.roles || p.roles.includes(rol));
+export const pantallasDelRol = (rol: Rol) => pantallasElegibles
+  .filter(p => !p.roles || p.roles.includes(rol))
+  .filter(p => p.paginas.some(pagina => !pantallasSinUso.includes(pagina)));
 
 export const paginasPorDefecto = (rol: Rol): PageId[] =>
   pantallasDelRol(rol).flatMap(p => p.paginas).filter(pagina => puedeVerPagina(rol, pagina));
 
 /** El admin siempre ve todo, así nadie se queda afuera de Usuarios. */
 export const perfilVePagina = ({ rol, paginas }: PerfilPaginas, pagina: PageId) => {
+  if (pantallasSinUso.includes(pagina)) return false;
   if (rol === 'admin' || !paginas) return puedeVerPagina(rol, pagina);
   return pagina !== 'usuarios' && paginas.includes(pagina);
 };
 
 export const paginaInicialDe = (perfil: PerfilPaginas): PageId => {
   const inicial = paginaInicial(perfil.rol);
-  return perfilVePagina(perfil, inicial) ? inicial : perfil.paginas?.[0] ?? inicial;
+  return perfilVePagina(perfil, inicial) ? inicial : perfil.paginas?.find(pagina => perfilVePagina(perfil, pagina)) ?? inicial;
 };
 
 /** La página actual vive en la dirección (#/caja_dia): recargar no vuelve al inicio y "atrás" funciona. */

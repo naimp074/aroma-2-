@@ -67,7 +67,8 @@ export const seGuardaEnEquipo = (clave: string, registro: unknown, dias: number 
   const limite = ahora - dias * diaMs;
   if (clave === clavePedidosArchivo) {
     // Abiertas y de cuenta corriente: siempre. Solo salen las cobradas y las canceladas.
-    if (r.estado !== 'cobrado' && r.estado !== 'cancelado') return true;
+    const terminadoEnCocina = Boolean(r.solo_cocina) && r.estado === 'entregado';
+    if (r.estado !== 'cobrado' && r.estado !== 'cancelado' && !terminadoEnCocina) return true;
     const cuando = fechaMs(r.updated_at, r.hora_cierre, r.created_at);
     return !cuando || cuando >= limite;
   }

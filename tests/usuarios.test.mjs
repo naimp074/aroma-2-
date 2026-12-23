@@ -161,16 +161,19 @@ test('la lista de pantallas manda sobre el rol', () => {
 });
 
 test('sin lista se usan las pantallas del rol y usuarios sigue siendo solo del admin', () => {
-  assert.equal(perfilVePagina({ rol: 'moza' }, 'mesas'), true);
+  assert.equal(perfilVePagina({ rol: 'cajero' }, 'cobros'), true);
+  assert.equal(perfilVePagina({ rol: 'cajero', paginas: ['mesas', 'cobros'] }, 'mesas'), false);
+  assert.equal(paginaInicialDe({ rol: 'cajero' }), 'cobros');
+  assert.equal(paginaInicialDe({ rol: 'cajero', paginas: ['mesas', 'facturas'] }), 'facturas');
   assert.equal(perfilVePagina({ rol: 'moza' }, 'reportes'), false);
   assert.equal(perfilVePagina({ rol: 'encargado', paginas: ['usuarios'] }, 'usuarios'), false);
   assert.equal(perfilVePagina({ rol: 'admin', paginas: ['mesas'] }, 'usuarios'), true);
 });
 
 test('las pantallas por defecto de cada rol coinciden con lo que ya veía', () => {
-  assert.ok(paginasPorDefecto('moza').includes('ventas'));
-  assert.ok(!paginasPorDefecto('moza').includes('caja'));
-  assert.deepEqual(paginasPorDefecto('cocina'), ['cocina']);
+  assert.ok(paginasPorDefecto('cajero').includes('cobros'));
+  assert.ok(!paginasPorDefecto('cajero').includes('ventas'));
+  assert.deepEqual(paginasPorDefecto('moza'), ['pedidos_delivery']);
 });
 
 test('se crea la cuenta solo con un usuario, sin email', async () => {

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { guardarClienteCuenta, pasarPedidoACuenta, saldoCliente, useCuentaCorriente, mediosCobroCuenta } from '../lib/cuentaCorrienteStore';
 import type { ClienteCuenta, MedioCobroCuenta } from '../lib/cuentaCorrienteStore';
-import { CreditCard, Check, X, Printer, Lock, Unlock, CalendarDays, Search, Plus, User, FileText, RefreshCw, BellRing, Undo2, AlertTriangle, Users } from 'lucide-react';
-import type { CajaDiaria, Pedido, MetodoPago, Pago, TipoComprobante } from '../lib/types';
+import { CreditCard, Check, X, Printer, Lock, Unlock, CalendarDays, Search, Plus, Minus, Trash2, PauseCircle, User, FileText, BellRing, Undo2, AlertTriangle, Users } from 'lucide-react';
+import type { CajaDiaria, OpcionElegida, Pedido, MetodoPago, Pago, Producto, TipoComprobante } from '../lib/types';
 import { useAuth } from '../contexts/AuthContext';
 import {
   cerrarCajaDia,
@@ -64,6 +64,9 @@ import {
 } from '../lib/cobroComanda';
 import PedirMotivo from '../components/PedirMotivo';
 import DetalleArqueo from '../components/DetalleArqueo';
+import { confirmarSubida, type ResultadoSubida } from '../lib/sync/cliente';
+import CatalogoVenta from '../components/CatalogoVenta';
+import { agregarAVenta, bloqueoVenta, conAclaracion, conCantidad, editarVenta, esVentaDirecta, vaciarVenta } from '../lib/ventaDirecta';
 
 type TipoDocumentoCliente = 'DNI' | 'CUIT' | 'CUIL';
 
@@ -175,6 +178,21 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   /** Lo que se está escribiendo en "Descuento %" (null: se muestra el % que corresponde a los pesos). */
   const [descuentoPctTexto, setDescuentoPctTexto] = useState<string | null>(null);
   const [recargo, setRecargo] = useState(0);
+  /** Lo que la cajera puso a mano en esta venta: si después agrega productos, se mantiene. */
+  const ajusteManual = useRef<{ id: string; metodo: MetodoPago; pct?: number; pesos?: number; recargo?: number } | null>(null);
+  const anotarAjuste = (cambio: { pct?: number; pesos?: number } | { recargo: number }) => {
+    if (!selectedPedido) return;
+    const previo = ajusteManual.current?.id === selectedPedido.id && ajusteManual.current.metodo === metodoPago ? ajusteManual.current : { id: selectedPedido.id, metodo: metodoPago, pesos: descuento, recargo };
+    ajusteManual.current = 'recargo' in cambio ? { ...previo, ...cambio } : { id: previo.id, metodo: metodoPago, recargo: previo.recargo, ...cambio };
+  };
+  const panelVenta = useRef<HTMLDivElement>(null);
+  /** Si el pedido de la venta recién cobrada ya salió para cocina. */
+  const [envioCocina, setEnvioCocina] = useState<'enviando' | ResultadoSubida | null>(null);
+  const avisarEnvioCocina = (pedido: Pedido) => {
+    if (!esVentaDirecta(pedido)) { setEnvioCocina(null); return; }
+    setEnvioCocina('enviando');
+    void confirmarSubida().then(setEnvioCocina, () => setEnvioCocina('error'));
+  };
   const [montoEfectivo, setMontoEfectivo] = useState('');
   const [montoMixtoEfectivo, setMontoMixtoEfectivo] = useState('');
   const [montoMixtoTransferencia, setMontoMixtoTransferencia] = useState('');
@@ -243,8 +261,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
 
   // Lo pagado en la app de PedidosYa no pasa por esta caja (ver pedidosExternos.ts).
   // Lo que pidió cobrar el salón va primero, el más viejo arriba.
-  // Una mesa pide cobro si la moza mandó la cuenta, o si mandó a alguna persona suelta.
-  const pideCobro = (p: Pedido) => cobroEnCurso(p) || enviosEnCaja(p).length > 0;
   const desdeCuando = (p: Pedido) => (cobroEnCurso(p)
     ? p.solicitud_cobro!.solicitada_at
     : enviosEnCaja(p).map(e => e.enviado_at).sort()[0] || '');
@@ -259,7 +275,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
       return a.orden - b.orden;
     })
     .map(({ pedido }) => pedido);
-  const solicitudesActivas = pedidosPorCobrar.filter(pideCobro).length;
   const cajaAbierta = cajas.find(caja => caja.fecha === todayKey() && caja.estado === 'abierta') || null;
   // Una caja de una jornada anterior que quedó abierta: hay que cerrarla antes de abrir la de hoy.
   const cajaPendiente = cajaAbierta ? null : cajaAbiertaActual(cajas);
@@ -309,14 +324,18 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
       return;
     }
     const monto = selectedPedido ? calcularAjusteLista(selectedPedido, listaPrecioSeleccionada) : 0;
-    if (listaPrecioSeleccionada?.tipo_ajuste === 'recargo') {
+    const manual = ajusteManual.current;
+    if (selectedPedido && esVentaDirecta(selectedPedido) && manual?.id === selectedPedido.id && manual.metodo === metodoPago) {
+      setDescuento(manual.pct !== undefined ? Math.round(selectedPedido.subtotal * manual.pct) / 100 : Math.min(manual.pesos || 0, selectedPedido.subtotal));
+      setRecargo(manual.recargo || 0);
+    } else if (listaPrecioSeleccionada?.tipo_ajuste === 'recargo') {
       setDescuento(0);
       setRecargo(monto);
     } else {
       setDescuento(monto);
       setRecargo(0);
     }
-  }, [selectedPedido, listaPrecioSeleccionada]);
+  }, [selectedPedido, listaPrecioSeleccionada, metodoPago]);
 
   useEffect(() => {
     const refrescarPedidos = () => {
@@ -571,8 +590,44 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
     setApartadosCaja(prev => prev.filter(apartado => apartado.id !== apartadoId));
   };
 
-  const selectPedido = (pedido: Pedido) => {
+  /** Cada venta arranca limpia: en efectivo y sin arrastrar importes de la anterior. */
+  const limpiarCobro = () => {
     setACuenta(false); setAnticipoCuenta(''); setPagoError(''); setAvisoCuenta(''); setAvisoSolicitud('');
+    setConfirmarSinReceta(false);
+    setMetodoPago('efectivo');
+    setMontoEfectivo('');
+    setMontoMixtoEfectivo(''); setMontoMixtoTransferencia(''); setMontoMixtoDebito(''); setMontoMixtoCredito('');
+    clearCliente();
+  };
+
+  const agregarProducto = (producto: Producto, opciones?: OpcionElegida[], observaciones?: string) => {
+    // Un pedido que no se arma acá (o una venta ya cobrada en parte) no se toca: se empieza otra venta.
+    const enCurso = selectedPedido && !bloqueoVenta(loadDemoPedidos().find(p => p.id === selectedPedido.id)) ? selectedPedido.id : undefined;
+    try {
+      if (!enCurso) limpiarCobro();
+      setDividiendo(false);
+      setConfirmarSinReceta(false);
+      setPagoError('');
+      setSelectedPedido(agregarAVenta(enCurso, producto, user, opciones, observaciones));
+    } catch (e) {
+      setPagoError(e instanceof Error ? e.message : 'No se pudo agregar el producto.');
+    }
+  };
+
+  const cambiarVenta = (cambio: () => Pedido | null) => {
+    try {
+      setConfirmarSinReceta(false);
+      setPagoError('');
+      const final = cambio();
+      if (!final) limpiarCobro();
+      setSelectedPedido(final);
+    } catch (e) {
+      setPagoError(e instanceof Error ? e.message : 'No se pudo cambiar la venta.');
+    }
+  };
+
+  const selectPedido = (pedido: Pedido) => {
+    limpiarCobro();
     // Arranca con el medio que eligió la moza; caja lo puede cambiar si el cliente paga distinto.
     if (cobroEnCurso(pedido) && pedido.solicitud_cobro) {
       setMetodoPago(pedido.solicitud_cobro.metodo_pago);
@@ -783,8 +838,8 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
             <div class="row"><span>Comprobante</span><span>Ticket</span></div>
             <div class="row"><span>${getMesaLabel(pago.pedido)}</span><span>${fecha.toLocaleDateString('es-AR')}</span></div>
             <div class="row"><span>Comprador</span><span>${pago.comprador_nombre || 'Consumidor final'}</span></div>
-            <div class="row"><span>Moza: ${pago.pedido.empleado?.nombre || '-'}</span><span>${fecha.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span></div>
-            <div class="row"><span>Personas</span><span>${pago.pedido.cantidad_personas}</span></div>
+            <div class="row"><span>${esVentaDirecta(pago.pedido) ? 'Atendió' : 'Moza'}: ${pago.pedido.empleado?.nombre || '-'}</span><span>${fecha.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span></div>
+            ${esVentaDirecta(pago.pedido) ? '' : `<div class="row"><span>Personas</span><span>${pago.pedido.cantidad_personas}</span></div>`}
             <div class="line"></div>
             ${htmlItemsPorSeccion(items, item => `
               <div class="row">
@@ -877,16 +932,16 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   const procesarPago = () => {
     if (!selectedPedido || !cajaAbierta) return;
     const actual = loadDemoPedidos().find(p => p.id === selectedPedido.id);
-    if (!actual || ['cobrado', 'cuenta_corriente', 'cancelado'].includes(actual.estado)) { setPagoError('La comanda ya está cerrada.'); return; }
+    if (!actual || ['cobrado', 'cuenta_corriente', 'cancelado'].includes(actual.estado)) { setPagoError('La venta ya está cerrada.'); return; }
     if (tienePagosParciales(actual)) { setSelectedPedido(actual); setPagoError('Esta mesa tiene la cuenta dividida: cobrá lo que falta en "Dividir cuenta".'); return; }
-    if (JSON.stringify(actual) !== JSON.stringify(selectedPedido)) { setSelectedPedido(actual); setPagoError('La comanda cambió. Revisá los importes antes de cobrar.'); return; }
+    if (JSON.stringify(actual) !== JSON.stringify(selectedPedido)) { setSelectedPedido(actual); setPagoError('La venta cambió. Revisá los importes antes de cobrar.'); return; }
     if (!loadCajasDiarias().some(caja => caja.id === cajaAbierta.id && caja.estado === 'abierta')) { setPagoError('La caja ya está cerrada.'); return; }
-    if (!(actual.items || []).some(item => item.estado !== 'cancelado')) { setPagoError('La comanda no tiene productos para cobrar.'); return; }
+    if (!(actual.items || []).some(item => item.estado !== 'cancelado')) { setPagoError('La venta no tiene productos para cobrar.'); return; }
     // Si salió de una solicitud, el id del cobro es fijo: confirmarlo dos veces no lo duplica.
     const solicitud = cobroEnCurso(actual) ? actual.solicitud_cobro : undefined;
     const pagoId = solicitud ? pagoIdDeSolicitud(solicitud) : nuevoId('pago');
     if (loadPagos().some(p => p.id === pagoId || p.pedido_id === actual.id)) {
-      setPagoError('Esta comanda ya tiene un cobro registrado. Revisá los últimos pagos antes de cobrar de nuevo.');
+      setPagoError('Esta venta ya tiene un cobro registrado. Revisá los últimos cobros antes de cobrar de nuevo.');
       return;
     }
     const total = calcTotal();
@@ -954,6 +1009,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
         const pedidoCerrado: Pedido = marcarPagada({
           ...pedidoCobrado,
           estado: 'cobrado',
+          cliente_nombre: pedidoCobrado.cliente_nombre || selectedCliente?.nombre || compradorNombre.trim() || undefined,
           total, descuento, recargo,
           hora_cierre: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -980,6 +1036,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
       cobroEnProceso.current = false;
       return;
     }
+    avisarEnvioCocina(pedidoCobrado);
     setLastPago(pago);
     setReceptor(receptorDesdeCliente(selectedCliente, compradorNombre));
     setFactura(null);
@@ -1169,6 +1226,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
 
   /** Se cobró la parte de una persona: se muestra su ticket o factura; si era lo último, la mesa se cerró. */
   const alCobrarParte = (pago: Pago, pedido: Pedido, cerrado: boolean) => {
+    avisarEnvioCocina(pedido);
     setLastPago(pago);
     setReceptor(receptorDesdeCliente(null, ''));
     setFactura(null);
@@ -1542,8 +1600,11 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
         </div>
         <h2 className="text-2xl font-bold text-slate-800">Caja cerrada</h2>
         <p className="text-sm text-slate-500 mt-2">
-          Para cobrar comandas primero tenés que abrir la caja del día desde el apartado Caja.
+          Para vender primero tenés que abrir la caja del día.
         </p>
+        <a href="#/caja" className="inline-block mt-5 bg-amber-500 hover:bg-amber-400 text-white font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors">
+          Ir a abrir la caja
+        </a>
       </div>
     );
   }
@@ -1592,7 +1653,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
           <h2 className="text-2xl font-bold text-slate-800">Abrir caja del día</h2>
           <p className="text-sm text-slate-500 mt-1">
             Para comenzar a vender, cargá con cuánto efectivo inicia la caja de hoy.
-            {user?.rol === 'cajero' ? ' Hasta abrirla no se pueden cobrar mesas.' : ''}
+            {user?.rol === 'cajero' ? ' Hasta abrirla no se puede vender.' : ''}
           </p>
           {mensajeCierre && (
             <p role="status" className={`mt-4 text-sm rounded-xl px-3 py-2 ${mensajeCierreError ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>
@@ -1627,16 +1688,16 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   }
 
   return (
-    <div className={vista === 'caja' ? 'space-y-6' : 'flex flex-col xl:flex-row gap-4 xl:gap-6 h-full'}>
-      <div className={vista === 'caja' ? 'space-y-4' : 'w-full xl:w-72 flex-shrink-0 space-y-4'}>
+    <div className={vista === 'caja' ? 'space-y-6' : 'flex flex-col xl:flex-row xl:items-start gap-4 xl:gap-6'}>
+      <div className={vista === 'caja' ? 'space-y-4' : 'flex-1 min-w-0 w-full space-y-4'}>
         {avisoCuenta && <p role="status" className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-800">{avisoCuenta}</p>}
         {avisoSolicitud && <p role="status" className="p-4 bg-blue-50 border border-blue-200 rounded-xl text-sm text-blue-800">{avisoSolicitud}</p>}
-        {verTotalesCaja && <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm space-y-2">
+        {vista === 'caja' && verTotalesCaja && <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm space-y-2">
           <p>Ventas a cuenta: <strong>{formatMoney(cajaAbierta.ventas_cuenta_corriente || 0)}</strong></p>
           <p>Cobros de cuenta corriente: <strong>{formatMoney(cajaAbierta.cobros_cuenta_corriente || 0)}</strong></p>
           <p className="text-xs text-slate-500">Los cobros de deudas ingresan a caja sin sumar otra venta.</p>
         </div>}
-        {verTotalesCaja && <div className="grid grid-cols-2 gap-3">
+        {vista === 'caja' && verTotalesCaja && <div className="grid grid-cols-2 gap-3">
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <p className="text-xs text-slate-500 mb-1">Caja inicial</p>
             <p className="text-xl font-bold text-slate-800">{formatMoney(cajaAbierta.monto_inicial)}</p>
@@ -1671,66 +1732,41 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
 
         {vista === 'cobros' && (
         <>
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="p-3 border-b border-slate-100 flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide flex items-center gap-2">
-              Por cobrar
-              {solicitudesActivas > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold normal-case tracking-normal text-white animate-pulse">
-                  <BellRing size={11} />{solicitudesActivas === 1 ? '1 solicitud' : `${solicitudesActivas} solicitudes`}
-                </span>
-              )}
-            </p>
-            <button title="Actualizar mesas" onClick={() => setPedidos(loadDemoPedidos().filter(p => p.estado !== 'cobrado' && p.estado !== 'cuenta_corriente' && p.estado !== 'cancelado'))} className="text-slate-400 hover:text-amber-600"><RefreshCw size={14} /></button>
-          </div>
-          <div className="divide-y divide-slate-50">
-            {pedidosPorCobrar.map(pedido => (
+        {pedidosPorCobrar.some(p => p.id !== selectedPedido?.id) && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-1" role="group" aria-label="Ventas en espera">
+            <span className="text-sm font-medium text-slate-500 whitespace-nowrap">En espera</span>
+            {pedidosPorCobrar.filter(p => p.id !== selectedPedido?.id).map(pedido => (
               <button
                 key={pedido.id}
                 onClick={() => selectPedido(pedido)}
-                className={`w-full p-3 text-left hover:bg-slate-50 transition-colors ${selectedPedido?.id === pedido.id ? 'bg-amber-50 border-l-2 border-amber-500' : pideCobro(pedido) ? 'bg-amber-50/40 border-l-2 border-amber-300' : ''}`}
+                className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 py-2 text-sm text-amber-900"
               >
-                <div className="flex justify-between items-start gap-2">
-                  <span className="font-semibold text-slate-800 text-sm">{getMesaLabel(pedido)}</span>
-                  {!cobroEnCurso(pedido) && enviosEnCaja(pedido).length > 0 ? (
-                    <span className="text-xs px-2 py-0.5 rounded-full font-medium border whitespace-nowrap bg-amber-100 text-amber-800 border-amber-200">
-                      {enviosEnCaja(pedido).length === 1 ? 'Cobrar a 1 persona' : `Cobrar a ${enviosEnCaja(pedido).length} personas`}
-                    </span>
-                  ) : pedido.solicitud_cobro ? (
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium border whitespace-nowrap ${estadoCobroConfig[estadoCobro(pedido)].clase}`}>
-                      {estadoCobroConfig[estadoCobro(pedido)].label}
-                    </span>
-                  ) : (
-                    <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">
-                      {pedido.estado === 'entregado' ? 'Por cobrar' : pedido.estado}
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  {pedido.empleado?.nombre}
-                  {cobroEnCurso(pedido) && pedido.solicitud_cobro && ` · ${pedido.solicitud_cobro.division?.length ? 'Cuenta dividida' : nombreMedio(pedido.solicitud_cobro.metodo_pago)} · ${new Date(pedido.solicitud_cobro.solicitada_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`}
-                  {!cobroEnCurso(pedido) && enviosEnCaja(pedido).length > 0 && ` · ${enviosEnCaja(pedido).map(e => e.persona).join(', ')} · la mesa sigue`}
-                </div>
-                <div className="flex justify-between mt-1">
-                  <span className="text-xs text-slate-400">
-                    {tienePagosParciales(pedido) ? `Cuenta dividida · ${pedido.pagos_parciales?.length} pagaron` : `${pedido.items?.length} items`}
-                  </span>
-                  {tienePagosParciales(pedido)
-                    ? <span className="text-sm font-bold text-amber-700">Falta ${totalPorPagar(pedido).toLocaleString('es-AR')}</span>
-                    : <span className="text-sm font-bold text-slate-800">${pedido.total.toLocaleString()}</span>}
-                </div>
+                <span>
+                  {esVentaDirecta(pedido)
+                    ? new Date(pedido.hora_apertura).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })
+                    : getMesaLabel(pedido)}
+                </span>
+                <strong>{formatMoney(tienePagosParciales(pedido) ? totalPorPagar(pedido) : pedido.total)}</strong>
               </button>
             ))}
-            {pedidosPorCobrar.length === 0 && (
-              <div className="p-6 text-center text-slate-400 text-sm">No hay pedidos por cobrar</div>
-            )}
           </div>
-        </div>
+        )}
+
+        <CatalogoVenta venta={esVentaDirecta(selectedPedido) ? selectedPedido : null} onAgregar={agregarProducto} />
+
+        {selectedPedido && (
+          <button
+            onClick={() => panelVenta.current?.scrollIntoView({ behavior: 'smooth' })}
+            className="xl:hidden sticky bottom-2 z-10 w-full bg-emerald-600 text-white font-bold py-3.5 rounded-xl shadow-lg flex items-center justify-between px-5"
+          >
+            <span>Ver venta y cobrar</span><span>{formatMoney(calcTotal())}</span>
+          </button>
+        )}
 
         {pagosRegistrados.length > 0 && (
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="p-3 border-b border-slate-100">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Último pagos</p>
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Últimos cobros</p>
             </div>
             <div className="divide-y divide-slate-50 max-h-48 overflow-y-auto">
               {pagosRegistrados.slice(0, 5).map(pago => (
@@ -1753,29 +1789,49 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
       </div>
 
       {vista === 'cobros' && (
-      <div className="flex-1 min-w-0">
+      <div ref={panelVenta} className="w-full xl:w-[27rem] shrink-0 xl:sticky xl:top-0">
         {selectedPedido ? (
-          <div className="bg-white rounded-2xl border border-slate-200 h-full flex flex-col">
-            <div className="p-6 border-b border-slate-100">
-              <div className="flex items-center justify-between">
-                <div>
+          <div className="bg-white rounded-2xl border border-slate-200 xl:max-h-[calc(100dvh-7.5rem)] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-100">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
                   <h3 className="text-xl font-bold text-slate-800">{getMesaLabel(selectedPedido)}</h3>
                   <p className="text-sm text-slate-500">
-                    {canalDe(selectedPedido) === 'salon'
+                    {esVentaDirecta(selectedPedido)
+                      ? `${getActiveItems(selectedPedido).reduce((n, i) => n + i.cantidad, 0)} productos`
+                      : canalDe(selectedPedido) === 'salon'
                       ? `${selectedPedido.empleado?.nombre || 'Sin moza'} · ${selectedPedido.cantidad_personas} personas`
                       : [selectedPedido.cliente_telefono, selectedPedido.direccion_entrega, selectedPedido.costo_envio ? `Envío $${selectedPedido.costo_envio.toLocaleString('es-AR')}` : ''].filter(Boolean).join(' · ') || nombresCanal[canalDe(selectedPedido)]}
                   </p>
                 </div>
-                <button
-                  onClick={() => setSelectedPedido(null)}
-                  className="text-slate-400 hover:text-slate-600"
-                >
-                  <X size={20} />
-                </button>
+                {esVentaDirecta(selectedPedido) ? (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => { limpiarCobro(); setSelectedPedido(null); }}
+                      title="La venta queda guardada para cobrarla después"
+                      className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      <PauseCircle size={15} />Dejar en espera
+                    </button>
+                    {!modoDividir && (
+                      <button
+                        onClick={() => { if (window.confirm('¿Vaciar la venta? Se sacan todos los productos.')) cambiarVenta(() => vaciarVenta(selectedPedido.id)); }}
+                        aria-label="Vaciar venta" title="Vaciar venta"
+                        className="rounded-lg p-2 text-red-500 hover:bg-red-50"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button onClick={() => setSelectedPedido(null)} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600">
+                    <X size={20} />
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col">
               {selectedPedido.solicitud_cobro && cobroEnCurso(selectedPedido) && (() => {
                 const solicitud = selectedPedido.solicitud_cobro;
                 if (!solicitud) return null;
@@ -1877,6 +1933,49 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                   onSalir={() => setDividiendo(false)}
                 />
               ) : (<>
+              {esVentaDirecta(selectedPedido) ? (
+              <ul className="mb-5 divide-y divide-slate-100" aria-label="Productos de la venta">
+                {getActiveItems(selectedPedido).map(item => {
+                  const poner = (cantidad: number) => cambiarVenta(() => editarVenta(selectedPedido.id, p => conCantidad(p, item.id, cantidad)));
+                  const nombre = item.producto?.nombre || 'Producto';
+                  return (
+                    <li key={item.id} className="py-2 first:pt-0">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-800">{nombre}</p>
+                          <DetalleItem opciones={item.opciones} />
+                        </div>
+                        <span className="text-sm font-bold text-slate-800 shrink-0">{formatMoney(item.subtotal)}</span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <button onClick={() => poner(item.cantidad - 1)} aria-label={`Quitar uno de ${nombre}`} className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-600"><Minus size={14} /></button>
+                        <input
+                          type="number" min="1" step="1" inputMode="numeric"
+                          aria-label={`Cantidad de ${nombre}`}
+                          value={item.cantidad}
+                          onFocus={e => e.target.select()}
+                          onChange={e => { const n = Math.floor(Number(e.target.value)); if (n >= 1) poner(n); }}
+                          className="w-14 h-9 rounded-lg border border-slate-200 text-center text-sm font-bold outline-none focus:border-amber-400"
+                        />
+                        <button onClick={() => poner(item.cantidad + 1)} aria-label={`Agregar uno de ${nombre}`} className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-600"><Plus size={14} /></button>
+                        <span className="text-xs text-slate-400 ml-1 whitespace-nowrap">{formatMoney(item.precio_unitario)} c/u</span>
+                        <button onClick={() => poner(0)} aria-label={`Sacar ${nombre}`} className="ml-auto w-9 h-9 rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 flex items-center justify-center"><Trash2 size={15} /></button>
+                      </div>
+                      <input
+                        key={item.observaciones}
+                        defaultValue={item.observaciones}
+                        onBlur={e => { const texto = e.target.value; if (texto.trim() !== (item.observaciones || '').trim()) cambiarVenta(() => editarVenta(selectedPedido.id, p => conAclaracion(p, item.id, texto))); }}
+                        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                        aria-label={`Aclaración para cocina de ${nombre}`}
+                        placeholder="Aclaración para cocina"
+                        maxLength={120}
+                        className="mt-1.5 w-full rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 outline-none border border-transparent focus:border-amber-400 placeholder:text-slate-400"
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+              ) : (
               <div className="space-y-2 mb-6">
                 <h4 className="text-sm font-semibold text-slate-700 mb-3">Detalle del pedido</h4>
                 {getActiveItems(selectedPedido).map(item => (
@@ -1891,6 +1990,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                   </div>
                 ))}
               </div>
+              )}
 
               <div className="space-y-3 mb-6">
                 <div className="flex justify-between text-sm text-slate-600">
@@ -1912,6 +2012,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                         const pct = Math.min(100, Math.max(0, parseFloat(texto) || 0));
                         setDescuentoPctTexto(texto);
                         setDescuento(Math.round(selectedPedido.subtotal * pct) / 100);
+                        anotarAjuste({ pct });
                       }}
                       onBlur={() => setDescuentoPctTexto(null)}
                       disabled={Boolean(fijado)}
@@ -1930,7 +2031,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                       inputMode="decimal"
                       aria-label="Descuento en pesos"
                       value={descuento || ''}
-                      onChange={e => { setDescuentoPctTexto(null); setDescuento(parseFloat(e.target.value) || 0); }}
+                      onChange={e => { setDescuentoPctTexto(null); setDescuento(parseFloat(e.target.value) || 0); anotarAjuste({ pesos: parseFloat(e.target.value) || 0 }); }}
                       disabled={Boolean(fijado)}
                       className="w-full border border-slate-200 rounded-lg pl-6 pr-3 py-1.5 text-sm outline-none focus:border-amber-400 text-emerald-600"
                       placeholder="0"
@@ -1939,7 +2040,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                     />
                   </div>
                 </div>
-                {listaPrecioSeleccionada && (
+                {listaPrecioSeleccionada && (!esVentaDirecta(selectedPedido) || montoAjusteLista > 0) && (
                   <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
                     listaPrecioSeleccionada.tipo_ajuste === 'recargo'
                       ? 'border-orange-100 bg-orange-50'
@@ -1960,6 +2061,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                     ) && (
                       <button
                         onClick={() => {
+                          ajusteManual.current = null;
                           setDescuento(listaPrecioSeleccionada.tipo_ajuste === 'descuento' ? montoAjusteLista : 0);
                           setRecargo(listaPrecioSeleccionada.tipo_ajuste === 'recargo' ? montoAjusteLista : 0);
                         }}
@@ -1975,7 +2077,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                   <input
                     type="number"
                     value={recargo || ''}
-                    onChange={e => setRecargo(parseFloat(e.target.value) || 0)}
+                    onChange={e => { setRecargo(parseFloat(e.target.value) || 0); anotarAjuste({ recargo: parseFloat(e.target.value) || 0 }); }}
                     disabled={Boolean(fijado)}
                     className="flex-1 border border-slate-200 rounded-lg px-3 py-1.5 text-sm outline-none focus:border-amber-400 text-orange-600"
                     placeholder="0"
@@ -1990,9 +2092,9 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
               </div>
 
               {!aCuenta && (
-              <div className="mb-6">
+              <div className="order-last">
                 <div className="flex items-center justify-between mb-2">
-                  <label className="block text-sm font-semibold text-slate-700">Comprador</label>
+                  <label className="block text-sm font-semibold text-slate-700">Comprador (opcional)</label>
                   <button
                     onClick={openClienteForm}
                     className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 hover:text-amber-700"
@@ -2067,7 +2169,8 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
               </div>
               )}
 
-              <div className="mb-6">
+              <div className={esVentaDirecta(selectedPedido) ? (aCuenta || metodoPago === 'mixto' ? 'order-first mb-4' : 'hidden') : 'mb-6'}>
+                {!esVentaDirecta(selectedPedido) && <>
                 <h4 className="text-sm font-semibold text-slate-700 mb-3">Método de pago</h4>
                 <div className="grid grid-cols-2 gap-2 mb-3">
                   {(Object.keys(metodosConfig) as MetodoPago[]).map(met => (
@@ -2089,9 +2192,10 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                 <button onClick={() => { setACuenta(true); setPagoError(''); }} className={aCuenta ? 'w-full mb-3 py-3 px-4 rounded-xl border-2 font-semibold bg-amber-50 border-amber-500 text-amber-800' : 'w-full mb-3 py-3 px-4 rounded-xl border-2 font-semibold border-slate-200 text-slate-600 hover:border-amber-400'}>
                   Pasar a cuenta corriente
                 </button>
+                </>}
                 {aCuenta && <div className="p-4 mb-3 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
                   <div className="flex items-start justify-between gap-3">
-                    <p className="text-sm text-amber-900">El consumo descuenta stock y cierra la comanda. El importe pendiente se agrega a la deuda del cliente.</p>
+                    <p className="text-sm text-amber-900">El consumo descuenta stock y cierra la venta. El importe pendiente se agrega a la deuda del cliente.</p>
                     <button
                       onClick={openClienteForm}
                       className="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-amber-800 hover:text-amber-900 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5"
@@ -2183,7 +2287,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                   </label>}
                   <p className="font-bold text-amber-900">Queda a cuenta: {formatMoney(Math.max(0, calcTotal() - (Number(anticipoCuenta) || 0)))}</p>
                 </div>}
-                {!aCuenta && metodoPago === 'efectivo' && (
+                {!esVentaDirecta(selectedPedido) && !aCuenta && metodoPago === 'efectivo' && (
                   <div className="flex items-center gap-3">
                     <label className="text-sm text-slate-600 w-28">Monto recibido $</label>
                     <input
@@ -2224,20 +2328,58 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                   </div>
                 )}
 
-                {!aCuenta && montoEfectivo && calcVuelto() > 0 && (
+                {!esVentaDirecta(selectedPedido) && !aCuenta && montoEfectivo && calcVuelto() > 0 && (
                   <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex justify-between items-center">
                     <span className="text-sm text-emerald-700 font-medium">Vuelto</span>
                     <span className="text-lg font-bold text-emerald-700">${calcVuelto().toLocaleString()}</span>
                   </div>
                 )}
-                {pagoError && <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-xl text-sm font-medium text-red-700">{pagoError}</div>}
+                {pagoError && !esVentaDirecta(selectedPedido) && <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-xl text-sm font-medium text-red-700">{pagoError}</div>}
               </div>
               </>)}
             </div>
 
             {!modoDividir && (
-            <div className="p-6 border-t border-slate-100">
-              {!aCuenta && !fijado && cajaAbierta && (
+            <div className="p-4 border-t border-slate-100">
+              {esVentaDirecta(selectedPedido) && (
+                <div className="mb-3 space-y-2.5">
+                  <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Medio de pago">
+                    {([...(Object.keys(metodosConfig) as MetodoPago[]), 'cuenta'] as const).map(met => {
+                      const activo = met === 'cuenta' ? aCuenta : !aCuenta && metodoPago === met;
+                      const corto: Partial<Record<typeof met, string>> = { transferencia: 'Transfer.', mercado_pago: 'Mercado Pago', mixto: 'Mixto', cuenta: 'A cuenta' };
+                      return (
+                        <button
+                          key={met}
+                          aria-label={met === 'cuenta' ? 'Pasar a cuenta corriente' : metodosConfig[met].label}
+                          aria-pressed={activo}
+                          onClick={() => { setACuenta(met === 'cuenta'); if (met !== 'cuenta') setMetodoPago(met); setPagoError(''); setConfirmarSinReceta(false); }}
+                          className={`h-11 px-1 rounded-lg border-2 text-xs font-semibold leading-tight transition-colors ${
+                            activo ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600 hover:border-slate-300'}`}
+                        >
+                          {corto[met] || (met !== 'cuenta' ? metodosConfig[met].label : '')}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!aCuenta && metodoPago === 'efectivo' && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <label htmlFor="venta-recibido" className="text-slate-600 whitespace-nowrap">Recibido $</label>
+                      <input
+                        id="venta-recibido" type="number" min="0" inputMode="decimal"
+                        value={montoEfectivo}
+                        onChange={e => { setMontoEfectivo(e.target.value); setPagoError(''); }}
+                        placeholder={calcTotal().toString()}
+                        className="w-28 border border-slate-200 rounded-lg px-2.5 py-2 text-sm font-semibold outline-none focus:border-amber-400"
+                      />
+                      {montoEfectivo && calcVuelto() > 0 && (
+                        <span className="ml-auto text-emerald-700">Vuelto <strong className="text-lg">{formatMoney(calcVuelto())}</strong></span>
+                      )}
+                    </div>
+                  )}
+                  {pagoError && <p role="alert" className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-sm font-medium text-red-700">{pagoError}</p>}
+                </div>
+              )}
+              {!esVentaDirecta(selectedPedido) && !aCuenta && !fijado && cajaAbierta && (
                 <button
                   type="button"
                   onClick={() => { setDividiendo(true); setPagoError(''); }}
@@ -2254,15 +2396,24 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                 <Check size={22} />
                 {guardandoCuenta ? 'Guardando…' : aCuenta ? 'Confirmar consumo a cuenta' : cobroEnCurso(selectedPedido) ? `Confirmar pago recibido $${calcTotal().toLocaleString()}` : `Cobrar ${calcTotal().toLocaleString()}`}
               </button>
+              {esVentaDirecta(selectedPedido) && !aCuenta && (
+                <button
+                  type="button"
+                  onClick={() => { setDividiendo(true); setPagoError(''); }}
+                  className="w-full mt-2 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-700 flex items-center justify-center gap-1.5"
+                >
+                  <Users size={14} />Dividir cuenta
+                </button>
+              )}
             </div>
             )}
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 h-full flex items-center justify-center text-slate-400">
-            <div className="text-center">
-              <CreditCard size={48} className="mx-auto mb-3 opacity-20" />
-              <p className="text-lg font-medium">Seleccioná una mesa para cobrar</p>
-            </div>
+          <div className="bg-white rounded-2xl border border-slate-200 py-16 px-6 text-center text-slate-500">
+            <CreditCard size={40} className="mx-auto mb-3 opacity-20" />
+            <p className="font-semibold text-slate-700">Venta nueva</p>
+            <p className="text-sm mt-1">Tocá los productos y cobrá acá mismo.</p>
+            {pagoError && <p role="alert" className="mt-3 text-sm text-red-600">{pagoError}</p>}
           </div>
         )}
       </div>
@@ -2421,12 +2572,20 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
               </div>
               <h3 className="text-xl font-bold text-slate-800">{lastPago.parcial ? `Pagó ${lastPago.parcial.persona}` : 'Pago registrado'}</h3>
               <p className="text-slate-500 text-sm mt-1">{getMesaLabel(lastPago.pedido)}</p>
+              {envioCocina && (
+                <p role="status" className={`mt-2 text-sm font-semibold ${envioCocina === 'ok' ? 'text-emerald-700' : envioCocina === 'enviando' ? 'text-slate-500' : 'text-red-700'}`}>
+                  {envioCocina === 'ok' ? '✓ En cocina'
+                    : envioCocina === 'enviando' ? 'Mandando a cocina…'
+                    : envioCocina === 'sin_conexion' ? 'Sin internet: el pedido no llegó a cocina. Avisales; sale solo al volver la conexión.'
+                    : 'El pedido todavía no llegó a cocina. Avisales; se sigue intentando solo.'}
+                </p>
+              )}
               {lastPago.parcial && (() => {
                 const comanda = loadDemoPedidos().find(p => p.id === lastPago.pedido_id);
                 const falta = comanda && comanda.estado !== 'cobrado' ? totalPorPagar(comanda) : 0;
                 return (
                   <p className={`mt-2 text-sm font-semibold ${falta > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                    {falta > 0 ? `Falta cobrar ${formatMoney(falta)} de la mesa` : 'Con este pago se completó la mesa'}
+                    {falta > 0 ? `Falta cobrar ${formatMoney(falta)}` : 'Con este pago se completó la cuenta'}
                   </p>
                 );
               })()}

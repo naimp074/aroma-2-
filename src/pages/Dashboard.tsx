@@ -1,33 +1,11 @@
 import { useMemo } from 'react';
-import { DollarSign, UtensilsCrossed, ShoppingBag, Clock, AlertTriangle, ArrowUp, ArrowDown, LayoutDashboard } from 'lucide-react';
+import { DollarSign, ShoppingBag, Clock, AlertTriangle, ArrowUp, ArrowDown, LayoutDashboard } from 'lucide-react';
 import type { Pedido } from '../lib/types';
 import { useIngredientes, usePedidos, useProducciones } from '../lib/demoStore';
 import { calcularCostoProducto } from '../lib/costosReceta';
-import { useMesas } from '../lib/mesasStore';
-import { estadoVisualMesa } from '../lib/estadoMesa';
 import { useProductos } from '../lib/productosStore';
 import { useUsuarios } from '../lib/usuariosStore';
 import { dayKey } from '../lib/fechas';
-
-const estadoColors: Record<string, string> = {
-  libre: 'bg-emerald-100 text-emerald-700',
-  ocupada: 'bg-blue-100 text-blue-700',
-  esperando_pedido: 'bg-yellow-100 text-yellow-700',
-  en_preparacion: 'bg-orange-100 text-orange-700',
-  servida: 'bg-purple-100 text-purple-700',
-  pendiente_cobro: 'bg-red-100 text-red-700',
-  cerrada: 'bg-slate-100 text-slate-600',
-};
-
-const estadoLabels: Record<string, string> = {
-  libre: 'Libre',
-  ocupada: 'Ocupada',
-  esperando_pedido: 'Esperando',
-  en_preparacion: 'En prep.',
-  servida: 'Servida',
-  pendiente_cobro: 'Por cobrar',
-  cerrada: 'Cerrada',
-};
 
 const nombresDias = ['Dom', 'Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab'];
 
@@ -37,9 +15,10 @@ const esMismoDia = (fecha: string, referencia: Date) => dayKey(fecha) === dayKey
 const esVenta = (pedido: Pedido) => pedido.estado === 'cobrado' || pedido.estado === 'cuenta_corriente';
 
 export default function Dashboard() {
-  const mesas = useMesas();
   const usuarios = useUsuarios();
-  const pedidos = usePedidos();
+  const todosLosPedidos = usePedidos();
+  // El pedido que va a cocina es de una venta que ya se cuenta.
+  const pedidos = useMemo(() => todosLosPedidos.filter(p => !p.solo_cocina), [todosLosPedidos]);
   const ingredientes = useIngredientes();
   const producciones = useProducciones();
   const productos = useProductos();
@@ -58,9 +37,6 @@ export default function Dashboard() {
   const margenHoy = ventasHoy > 0 ? ((ventasHoy - costoHoy) / ventasHoy) * 100 : 0;
   const comandasEnCurso = pedidosHoy.filter(p => p.estado !== 'cobrado' && p.estado !== 'cuenta_corriente' && p.estado !== 'cancelado').length;
 
-  const mesasVista = mesas.map(mesa => ({ ...mesa, estado: estadoVisualMesa(mesa, pedidos) }));
-  const mesasOcupadas = mesasVista.filter(m => m.estado !== 'libre' && m.estado !== 'cerrada').length;
-  const mesasLibres = mesasVista.filter(m => m.estado === 'libre').length;
   const alertasStock = ingredientes.filter(i => i.stock_actual <= i.stock_minimo).length;
 
   const ventasSemana = useMemo(() => {
@@ -119,7 +95,7 @@ export default function Dashboard() {
       .sort((a, b) => b.ventas - a.ventas);
   }, [pedidos, usuarios]);
 
-  const sinDatos = mesas.length === 0 && pedidos.length === 0 && ingredientes.length === 0;
+  const sinDatos = pedidos.length === 0 && ingredientes.length === 0;
 
   if (sinDatos) {
     return (
@@ -127,15 +103,13 @@ export default function Dashboard() {
         <LayoutDashboard size={36} className="mx-auto text-slate-300 mb-3" />
         <h3 className="font-semibold text-slate-800">Tu sistema está listo para empezar</h3>
         <p className="text-sm text-slate-500 mt-1.5 max-w-lg mx-auto">
-          Todavía no hay movimientos. A medida que cargues las mesas de tu local, tu carta de
-          productos y tus insumos, y empieces a tomar comandas, acá vas a ver las ventas del día,
-          el estado de las mesas y las alertas de stock.
+          Todavía no hay movimientos. A medida que cargues tu carta de productos y tus insumos,
+          y empieces a cobrar, acá vas a ver las ventas del día y las alertas de stock.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2 text-xs text-slate-500">
           <span className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">1. Cargá tu personal en Usuarios</span>
-          <span className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">2. Armá el salón en Mesas</span>
-          <span className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">3. Cargá insumos en Stock</span>
-          <span className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">4. Cargá tu carta en Productos</span>
+          <span className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">2. Cargá insumos en Stock</span>
+          <span className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">3. Cargá tu carta en Productos</span>
         </div>
       </div>
     );
@@ -143,29 +117,21 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
         <StatCard
           label="Ventas del Día"
           value={`$${ventasHoy.toLocaleString('es-AR')}`}
-          sub={`${pedidosHoy.length} comandas · margen ${margenHoy.toFixed(0)}%`}
+          sub={`${pedidosHoy.length} ventas · margen ${margenHoy.toFixed(0)}%`}
           icon={DollarSign}
           color="amber"
           trend="neutral"
         />
         <StatCard
-          label="Comandas Hoy"
+          label="Cantidad de ventas"
           value={String(pedidosHoy.length)}
           sub={`${comandasEnCurso} en curso`}
           icon={ShoppingBag}
           color="blue"
-          trend="neutral"
-        />
-        <StatCard
-          label="Mesas Activas"
-          value={`${mesasOcupadas}/${mesas.length}`}
-          sub={`${mesasLibres} libres`}
-          icon={UtensilsCrossed}
-          color="green"
           trend="neutral"
         />
         <StatCard
@@ -178,11 +144,11 @@ export default function Dashboard() {
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6">
+      <div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <div className="mb-5">
             <h3 className="font-semibold text-slate-800">Ventas de la Semana</h3>
-            <p className="text-sm text-slate-500">Ingresos y comandas por día</p>
+            <p className="text-sm text-slate-500">Ingresos y ventas por día</p>
           </div>
           {hayVentas ? (
             <div className="flex items-end gap-2 h-36">
@@ -196,7 +162,7 @@ export default function Dashboard() {
                     style={{ height: `${(d.ventas / maxVenta) * 100}%`, minHeight: '4px' }}
                   >
                     <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-xs px-2 py-1 rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                      {d.pedidos} comandas
+                      {d.pedidos} ventas
                     </div>
                   </div>
                   <span className="text-xs text-slate-500">{d.dia}</span>
@@ -205,29 +171,8 @@ export default function Dashboard() {
             </div>
           ) : (
             <div className="h-36 flex items-center justify-center text-sm text-slate-400">
-              Cuando cierres tus primeras comandas vas a ver la evolución acá
+              Cuando cobres tus primeras ventas vas a ver la evolución acá
             </div>
-          )}
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-6">
-          <h3 className="font-semibold text-slate-800 mb-1">Estado de Mesas</h3>
-          <p className="text-sm text-slate-500 mb-4">Resumen actual del local</p>
-          {mesas.length > 0 ? (
-            <div className="space-y-2">
-              {Object.entries(estadoLabels).map(([estado, label]) => {
-                const count = mesasVista.filter(m => m.estado === estado).length;
-                if (count === 0) return null;
-                return (
-                  <div key={estado} className="flex items-center justify-between">
-                    <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${estadoColors[estado]}`}>{label}</span>
-                    <span className="text-sm font-semibold text-slate-700">{count} mesas</span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-400">Todavía no cargaste las mesas del local.</p>
           )}
         </div>
       </div>
@@ -310,10 +255,10 @@ export default function Dashboard() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100">
-                  <th className="text-left py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Empleada</th>
-                  <th className="text-right py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Comandas</th>
+                  <th className="text-left py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Empleado</th>
+                  <th className="text-right py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Cantidad</th>
                   <th className="text-right py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Ventas</th>
-                  <th className="text-right py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Promedio/mesa</th>
+                  <th className="text-right py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Promedio</th>
                   <th className="text-right py-2 px-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Ranking</th>
                 </tr>
               </thead>
@@ -336,7 +281,7 @@ export default function Dashboard() {
           </div>
         ) : (
           <p className="text-sm text-slate-400">
-            Cuando tus mozas empiecen a tomar comandas vas a poder comparar su rendimiento acá.
+            Cuando empieces a cobrar ventas vas a poder comparar el rendimiento de cada persona acá.
           </p>
         )}
       </div>

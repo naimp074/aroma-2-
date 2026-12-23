@@ -6,6 +6,7 @@ import Login from './pages/Login';
 import type { PageId } from './lib/types';
 import { dayKey } from './lib/fechas';
 import { hashDePagina, paginaDesdeHash, paginaInicialDe, perfilVePagina } from './lib/paginas';
+import { useCajas } from './lib/cajaStore';
 import SyncProvider from './lib/sync/SyncProvider';
 
 // Cada pantalla se descarga la primera vez que se abre.
@@ -68,6 +69,8 @@ const CargandoPagina = () => (
 
 function AppContent() {
   const { user, loading } = useAuth();
+  // Al abrir la caja, la cajera pasa sola a la pantalla de vender.
+  useCajas();
   const [currentPage, setCurrentPage] = usePaginaEnHash();
 
   if (loading) {

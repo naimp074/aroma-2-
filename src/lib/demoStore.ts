@@ -1,5 +1,6 @@
 import type { Ingrediente, MovimientoStock, Pedido, ProduccionPreparada, RegistroProduccion } from './types';
 import { readStore, useStore, writeStore } from './storeSync';
+import { conPedidosDeCocina } from './pedidoCocina';
 
 export const demoPedidosStorageKey = 'restaurant-demo-pedidos';
 export const demoIngredientesStorageKey = 'restaurant-demo-ingredientes';
@@ -14,7 +15,9 @@ export const produccionesUpdatedEvent = 'restaurant-producciones-updated';
 export const registrosProduccionUpdatedEvent = 'restaurant-registros-produccion-updated';
 
 export const loadDemoPedidos = () => readStore<Pedido[]>(demoPedidosStorageKey, []);
-export const saveDemoPedidos = (pedidos: Pedido[]) => writeStore(demoPedidosStorageKey, pedidos, pedidosUpdatedEvent);
+/** Al cobrar una venta directa, acá mismo sale su pedido para cocina. */
+export const saveDemoPedidos = (pedidos: Pedido[]) =>
+  writeStore(demoPedidosStorageKey, conPedidosDeCocina(loadDemoPedidos(), pedidos), pedidosUpdatedEvent);
 export const usePedidos = () => useStore(pedidosUpdatedEvent, loadDemoPedidos);
 
 export const loadDemoIngredientes = () => readStore<Ingrediente[]>(demoIngredientesStorageKey, []);
