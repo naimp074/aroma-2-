@@ -20,6 +20,9 @@ export default defineConfig({
   define: {
     __VERSION_APP__: JSON.stringify(versionApp),
   },
+  // Dirección propia de este sistema en la PC (aroma 2: 5180, aroma 3: 5181). Si está ocupada avisa, no usa otra.
+  server: { port: 5180, strictPort: true },
+  preview: { port: 5180, strictPort: true },
   optimizeDeps: {
     exclude: ['lucide-react'],
   },

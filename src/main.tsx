@@ -1,3 +1,5 @@
+// Primero que nada: separa lo guardado en el navegador según la base de cada sistema.
+import './lib/almacenPorBase';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';

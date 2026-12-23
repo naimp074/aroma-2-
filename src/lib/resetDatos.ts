@@ -12,7 +12,7 @@ const esClaveDelSistema = (clave: string) =>
 export const limpiarDatosLocales = () => {
   if (typeof window === 'undefined') return;
 
-  const claves = Object.keys(window.localStorage).filter(esClaveDelSistema);
+  const claves = Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i) || '').filter(esClaveDelSistema);
   claves.forEach(clave => window.localStorage.removeItem(clave));
   window.localStorage.setItem(versionStorageKey, versionActual);
 };
