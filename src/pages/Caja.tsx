@@ -65,6 +65,8 @@ import {
 import PedirMotivo from '../components/PedirMotivo';
 import DetalleArqueo from '../components/DetalleArqueo';
 import { confirmarSubida, type ResultadoSubida } from '../lib/sync/cliente';
+import ImpresionTickets from '../components/ImpresionTickets';
+import { cargarAjustesTickets, imprimirTicketsVenta, pagosDelCobro } from '../lib/ticketsVenta';
 import CatalogoVenta from '../components/CatalogoVenta';
 import { agregarAVenta, bloqueoVenta, conAclaracion, conCantidad, editarVenta, esVentaDirecta, vaciarVenta } from '../lib/ventaDirecta';
 
@@ -188,6 +190,15 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   const panelVenta = useRef<HTMLDivElement>(null);
   /** Si el pedido de la venta recién cobrada ya salió para cocina. */
   const [envioCocina, setEnvioCocina] = useState<'enviando' | ResultadoSubida | null>(null);
+  /** Cuántos tickets se mandaron a la impresora al cobrar (0: esta compu no los saca). */
+  const [ticketsMandados, setTicketsMandados] = useState(0);
+  const sacarTickets = (pago: Pago, reimprimir = false) => {
+    if (!pago.pedido || !esVentaDirecta(pago.pedido) || !cargarAjustesTickets().activa) { setTicketsMandados(0); return; }
+    setTicketsMandados(imprimirTicketsVenta(pago.pedido, {
+      fecha: pago.created_at, descuento: pago.descuento_aplicado, recargo: pago.recargo_aplicado,
+      total: pago.total_cobrado, pagos: pagosDelCobro(pago),
+    }, loadDemoPedidos(), { reimprimir }));
+  };
   const avisarEnvioCocina = (pedido: Pedido) => {
     if (!esVentaDirecta(pedido)) { setEnvioCocina(null); return; }
     setEnvioCocina('enviando');
@@ -923,6 +934,13 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
         descuento, recargo, anticipo: Number(anticipoCuenta), metodo: medioAnticipo,
         responsable: user ? [user.nombre, user.apellido].join(' ').trim() : '' });
       setCuentasDinero(loadCuentasDinero()); setMovimientosFinancieros(loadMovimientosFinancieros());
+      if (esVentaDirecta(selectedPedido) && cargarAjustesTickets().activa) {
+        const anticipo = Number(anticipoCuenta) || 0;
+        imprimirTicketsVenta({ ...selectedPedido, cliente_nombre: resultado.cliente.nombre }, {
+          fecha: new Date().toISOString(), descuento, recargo, total: resultado.pendiente + anticipo,
+          pagos: [...(anticipo > 0 ? [{ nombre: metodosConfig[medioAnticipo].label, monto: anticipo }] : []), { nombre: 'A cuenta corriente', monto: resultado.pendiente }],
+        }, loadDemoPedidos());
+      }
       setSelectedPedido(null); setACuenta(false); setAnticipoCuenta(''); clearCliente();
       setAvisoCuenta('Consumo registrado a nombre de ' + resultado.cliente.nombre + '. Quedaron ' + formatMoney(resultado.pendiente) + ' a cuenta. Deuda total: ' + formatMoney(resultado.saldo) + '. Stock descontado.');
     } catch (e) { setPagoError(e instanceof Error ? e.message : 'No se pudo registrar el consumo.'); }
@@ -1037,6 +1055,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
       return;
     }
     avisarEnvioCocina(pedidoCobrado);
+    sacarTickets(pago);
     setLastPago(pago);
     setReceptor(receptorDesdeCliente(selectedCliente, compradorNombre));
     setFactura(null);
@@ -1227,6 +1246,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   /** Se cobró la parte de una persona: se muestra su ticket o factura; si era lo último, la mesa se cerró. */
   const alCobrarParte = (pago: Pago, pedido: Pedido, cerrado: boolean) => {
     avisarEnvioCocina(pedido);
+    sacarTickets(pago);
     setLastPago(pago);
     setReceptor(receptorDesdeCliente(null, ''));
     setFactura(null);
@@ -1784,6 +1804,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
             </div>
           </div>
         )}
+        <ImpresionTickets />
         </>
         )}
       </div>
@@ -2580,6 +2601,9 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                     : 'El pedido todavía no llegó a cocina. Avisales; se sigue intentando solo.'}
                 </p>
               )}
+              {ticketsMandados > 0 && (
+                <p className="mt-1 text-sm text-slate-500">{ticketsMandados === 1 ? 'Se mandó 1 ticket' : `Se mandaron ${ticketsMandados} tickets`} a la impresora</p>
+              )}
               {lastPago.parcial && (() => {
                 const comanda = loadDemoPedidos().find(p => p.id === lastPago.pedido_id);
                 const falta = comanda && comanda.estado !== 'cobrado' ? totalPorPagar(comanda) : 0;
@@ -2690,6 +2714,24 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
               {facturaError && (
                 <p role="alert" className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{facturaError}</p>
               )}
+              {ticketsMandados > 0 && !eligioFactura ? (
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  onClick={finalizarVenta}
+                  className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-700 transition-colors"
+                >
+                  <Check size={15} />
+                  Finalizar
+                </button>
+                <button
+                  onClick={() => sacarTickets(lastPago, true)}
+                  className="flex-1 py-2.5 border border-slate-200 rounded-xl text-slate-600 text-sm font-medium flex items-center justify-center gap-1.5 hover:bg-slate-50 transition-colors"
+                >
+                  <Printer size={14} />
+                  Reimprimir tickets
+                </button>
+              </div>
+              ) : (
               <div className="flex flex-col sm:flex-row gap-3">
                 <button
                   onClick={() => void imprimirYFinalizar()}
@@ -2707,6 +2749,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                   {factura && factura.estado !== 'autorizado' ? 'Finalizar y facturar después' : 'Finalizar sin imprimir'}
                 </button>
               </div>
+              )}
               {eligioFactura && (
                 <button
                   onClick={imprimirTicketCliente}

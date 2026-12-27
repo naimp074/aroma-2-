@@ -111,6 +111,31 @@ export const listarComprobantes = async (limite = 200): Promise<ComprobanteFisca
   return data as ComprobanteFiscal[];
 };
 
+/**
+ * Las facturas autorizadas entre dos momentos, todas (el servidor entrega de a 1000), con las notas de
+ * crédito que las anulan aunque sean posteriores.
+ */
+export const listarAutorizadosEntre = async (desde: string, hasta: string) => {
+  const cliente = supabase;
+  if (!cliente) return [];
+  const columnas = 'id, pago_id, clase, asociado_id, ambiente, estado, total, created_at';
+  type Fila = Pick<ComprobanteFiscal, 'id' | 'pago_id' | 'clase' | 'asociado_id' | 'ambiente' | 'estado' | 'total' | 'created_at'>;
+  const traer = async (clase: ComprobanteFiscal['clase'], tope?: string) => {
+    const filas: Fila[] = [];
+    for (;;) {
+      let consulta = cliente.from('comprobantes_fiscales').select(columnas)
+        .eq('estado', 'autorizado').eq('clase', clase).gte('created_at', desde);
+      if (tope) consulta = consulta.lt('created_at', tope);
+      const { data, error } = await consulta.order('created_at').order('id').range(filas.length, filas.length + 999);
+      if (error) throw new Error(error.message);
+      filas.push(...(data as Fila[]));
+      if (data.length < 1000) return filas;
+    }
+  };
+  const [facturas, notas] = await Promise.all([traer('factura', hasta), traer('nota_credito')]);
+  return [...facturas, ...notas];
+};
+
 const llamar = async (ruta: string, cuerpo: Record<string, unknown>): Promise<ComprobanteFiscal> => {
   if (!supabase) throw new Error('Falta configurar Supabase.');
   const { data, error } = await supabase.functions.invoke(`arca/${ruta}`, { body: cuerpo });

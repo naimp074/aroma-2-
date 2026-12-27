@@ -11,10 +11,12 @@ const compiled = await build({
       export { loadDemoPedidos, saveDemoPedidos } from './src/lib/demoStore';
       export { comandasPendientes } from './src/lib/comandaCocina';
       export { itemsParaCocina } from './src/lib/cobroComanda';
+      export * from './src/lib/ticketsVenta';
       export { esPedidoDeCocina } from './src/lib/pedidoCocina';
       export { htmlComanda } from './src/lib/comandaCocina';
       export { conEstado } from './src/lib/tiempoItem';
       export { seGuardaEnEquipo } from './src/lib/sync/archivo';
+      export * from './src/lib/impresoCocina';
       export { etiquetaPedido } from './src/lib/pedidosCanal';`,
     resolveDir: process.cwd(),
   },
@@ -147,4 +149,63 @@ test('lo que cocina terminó no se acumula para siempre en los equipos', () => {
   const viejo = { solo_cocina: true, estado: 'entregado', updated_at: '2020-01-01T00:00:00Z' };
   assert.equal(v.seGuardaEnEquipo('restaurant-demo-pedidos', viejo, 3), false);
   assert.equal(v.seGuardaEnEquipo('restaurant-demo-pedidos', { ...viejo, estado: 'en_preparacion' }, 3), true);
+});
+
+test('las ventas llevan número corrido; una que se vacía no deja hueco', () => {
+  const uno = v.agregarAVenta(undefined, cafe, ana);
+  const dos = v.agregarAVenta(undefined, cafe, ana);
+  assert.deepEqual([uno.numero_venta, dos.numero_venta], [1, 2]);
+  v.vaciarVenta(dos.id);
+  assert.equal(v.agregarAVenta(undefined, cafe, ana).numero_venta, 2);
+  cambiar(uno.id, { estado: 'cobrado' });
+  assert.equal(v.etiquetaPedido(cocina()[0]), 'Venta 1', 'cocina ve el mismo número');
+  storage.delete('restaurant-numero-venta');
+  assert.equal(v.agregarAVenta(undefined, cafe, ana).numero_venta, 3, 'en otro equipo sigue por el historial');
+});
+
+test('al cobrar salen 2 tickets de mostrador y el control; el segundo pago de una cuenta dividida, solo el control', () => {
+  const hojas = [];
+  globalThis.document = { createElement: () => ({ setAttribute() {}, style: {}, remove() {}, set srcdoc(h) { hojas.push(h); } }), body: { appendChild(m) { setTimeout(() => m.onload(), 0); } } };
+  const venta = v.agregarAVenta(undefined, { ...medialuna, nombre: '<b>1 bocha</b>', precio_venta: 4000 }, ana);
+  v.editarVenta(venta.id, p => v.conAclaracion(p, p.items[0].id, 'en vaso'));
+  cambiar(venta.id, { estado: 'cobrado' });
+  const final = v.loadDemoPedidos().find(p => p.id === venta.id);
+  const datos = { fecha: '2026-12-26T14:54:10Z', descuento: 400, recargo: 0, total: 3600, pagos: [{ nombre: 'Efectivo', monto: 3600 }] };
+  const ajustes = { activa: true, ancho: 80, modo: 'separados' };
+  assert.equal(v.imprimirTicketsVenta(final, datos, v.loadDemoPedidos(), { ajustes }), 3);
+  assert.equal(v.imprimirTicketsVenta(final, datos, v.loadDemoPedidos(), { ajustes }), 1);
+  assert.equal(v.imprimirTicketsVenta(final, datos, v.loadDemoPedidos(), { ajustes, reimprimir: true }), 3);
+  assert.deepEqual(v.comandasPendientes(v.loadDemoPedidos(), JSON.parse(storage.get('restaurant-cocina-comandas-impresas'))), [], 'no sale otra vez como comanda');
+});
+
+test('contenido: mostrador sin precios, control con descuento y total, nombre del local y texto seguro', () => {
+  const venta = { ...v.agregarAVenta(undefined, { ...medialuna, nombre: '1 <bocha>', precio_venta: 4000 }, ana), numero_venta: 4252 };
+  const m = v.ticketMostrador(venta, venta.items, '2026-12-26T14:54:10Z', 'Heladería & Co');
+  assert.match(m, /Heladería &amp; Co/); assert.match(m, /Venta: # 4252/); assert.match(m, /1 &lt;bocha&gt;/); assert.doesNotMatch(m, /\$/);
+  const c = v.ticketControl(venta, { fecha: '2026-12-26T14:54:10Z', descuento: 400, recargo: 0, total: 3600, pagos: [{ nombre: 'Efectivo', monto: 3600 }] }, 'X');
+  assert.match(c, /Pedido: #4252/); assert.match(c, /\$4\.000,00/); assert.match(c, /Descuento<\/span><span>-\$400,00/); assert.match(c, /\$3\.600,00/); assert.match(c, /DOCUMENTO NO VALIDO COMO FACTURA/);
+  assert.equal(v.htmlTickets([m, m, c], 58).split('class="t"').length, 4);
+});
+
+test('al imprimirse sale de la pantalla de cocina, pero si se anula el cobro avisa igual', () => {
+  const venta = v.agregarAVenta(undefined, cafe, ana);
+  cambiar(venta.id, { estado: 'cobrado' });
+  const [pedido] = cocina();
+  assert.equal(v.itemsEnPantalla(pedido).length, 1);
+  v.marcarImpreso(pedido.id, pedido.items.map(i => i.id));
+  const impreso = cocina()[0];
+  assert.equal(v.itemsEnPantalla(impreso).length, 0);
+  assert.equal(v.ultimosImpresos(v.loadDemoPedidos())[0].pedido.id, pedido.id);
+  assert.equal(v.seGuardaEnEquipo('restaurant-demo-pedidos', { ...impreso, updated_at: '2020-01-01T00:00:00Z', created_at: '2020-01-01T00:00:00Z' }, 3), false, 'lo impreso no se acumula');
+  const manana = Date.now() + 49 * 3600 * 1000;
+  assert.deepEqual(v.comandasPendientes(v.loadDemoPedidos(), {}, manana), [], 'a los dos días no vuelve a salir');
+  const registro = { [pedido.items[0].id]: { at: 'x' } };
+  cambiar(venta.id, { estado: 'entregado' });
+  assert.equal(v.comandasPendientes(v.loadDemoPedidos(), registro)[0].tipo, 'anulacion');
+  assert.equal(v.ultimosImpresos(v.loadDemoPedidos()).length, 0);
+});
+
+test('un producto que llega después de imprimir vuelve a mostrar solo lo nuevo', () => {
+  const pedido = { id: 'x', estado: 'en_preparacion', items: [{ id: 'a', estado: 'pendiente', impreso_at: 'x' }, { id: 'b', estado: 'pendiente' }] };
+  assert.deepEqual(v.itemsEnPantalla(pedido).map(i => i.id), ['b']);
 });

@@ -9,6 +9,7 @@ import { useProductos } from '../lib/productosStore';
 import { useUsuarios } from '../lib/usuariosStore';
 import { saldoCliente, useCuentaCorriente } from '../lib/cuentaCorrienteStore';
 import { inicioJornada } from '../lib/fechas';
+import ReporteArca from '../components/ReporteArca';
 
 type Periodo = 'dia' | 'semana' | 'mes';
 
@@ -21,6 +22,27 @@ const esVenta = (pedido: Pedido) => pedido.estado === 'cobrado' || pedido.estado
 const inicioDelDia = (fecha: Date) => inicioJornada(fecha);
 
 export default function Reportes() {
+  const [vista, setVista] = useState<'general' | 'arca'>('general');
+  return (
+    <div className="space-y-5">
+      <div className="flex gap-5 border-b border-slate-200">
+        {([['general', 'General'], ['arca', 'Vendido']] as const).map(([id, nombre]) => (
+          <button
+            key={id}
+            onClick={() => setVista(id)}
+            aria-pressed={vista === id}
+            className={`-mb-px pb-2.5 text-sm font-semibold border-b-2 transition-colors ${vista === id ? 'border-amber-500 text-slate-800' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+          >
+            {nombre}
+          </button>
+        ))}
+      </div>
+      {vista === 'general' ? <ReporteGeneral /> : <ReporteArca />}
+    </div>
+  );
+}
+
+function ReporteGeneral() {
   const [periodo, setPeriodo] = useState<Periodo>('semana');
   const productos = useProductos();
   const usuarios = useUsuarios();

@@ -82,13 +82,15 @@ export interface ComandaAImprimir {
  * Lo que falta imprimir: lo que la moza mandó a cocina y todavía no salió en papel,
  * y lo que se anuló después de haber salido.
  */
-export const comandasPendientes = (pedidos: Pedido[], registro: RegistroImpresas): ComandaAImprimir[] => {
+export const comandasPendientes = (pedidos: Pedido[], registro: RegistroImpresas, ahora = Date.now()): ComandaAImprimir[] => {
+  // El registro de esta compu guarda dos días: lo que salió en papel hace más de uno no vuelve a salir.
+  const salioHaceRato = (item: PedidoItem) => Boolean(item.impreso_at) && ahora - Date.parse(item.impreso_at!) > 24 * 60 * 60 * 1000;
   const salida: ComandaAImprimir[] = [];
   pedidos.forEach(pedido => {
     if (pedido.estado === 'abierto') return;
     const todos = pedido.items || [];
     if (!comandaCerrada(pedido)) {
-      const nuevos = itemsParaCocina(pedido).filter(item => item.estado === 'pendiente' && !registro[item.id]);
+      const nuevos = itemsParaCocina(pedido).filter(item => item.estado === 'pendiente' && !registro[item.id] && !salioHaceRato(item));
       if (nuevos.length) {
         const yaHabiaSalido = todos.some(item => registro[item.id] && !nuevos.includes(item));
         salida.push({ pedido, items: nuevos, tipo: yaHabiaSalido ? 'agregado' : 'nueva' });

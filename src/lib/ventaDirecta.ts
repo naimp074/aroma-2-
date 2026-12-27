@@ -1,7 +1,9 @@
 import type { OpcionElegida, Pedido, PedidoItem, Producto, Profile } from './types';
 import { cobroEnCurso } from './cobroComanda';
 import { loadDemoPedidos, saveDemoPedidos } from './demoStore';
+import { loadPagos } from './pagosStore';
 import { nuevoId } from './ids';
+import { devolverNumeroVenta, tomarNumeroVenta } from './numeroVenta';
 import { precioConOpciones, salenIgual } from './opcionesProducto';
 import { tienePagosParciales } from './pagosParciales';
 
@@ -98,6 +100,7 @@ export const editarVenta = (ventaId: string, cambio: (pedido: Pedido) => Pedido)
   const final = cambio(actual);
   if (!final.items?.length) {
     saveDemoPedidos(pedidos.filter(p => p.id !== ventaId));
+    devolverNumeroVenta(actual.numero_venta);
     return null;
   }
   saveDemoPedidos(pedidos.map(p => (p.id === ventaId ? final : p)));
@@ -109,8 +112,9 @@ export const agregarAVenta = (
   ventaId: string | undefined, producto: Producto, empleado?: Profile | null, opciones?: OpcionElegida[], observaciones?: string,
 ): Pedido => {
   if (ventaId) return editarVenta(ventaId, pedido => sumarProducto(pedido, producto, opciones, observaciones))!;
-  const nueva = sumarProducto(ventaVacia(empleado), producto, opciones, observaciones);
-  saveDemoPedidos([...loadDemoPedidos(), nueva]);
+  const pedidos = loadDemoPedidos();
+  const nueva = { ...sumarProducto(ventaVacia(empleado), producto, opciones, observaciones), numero_venta: tomarNumeroVenta(pedidos, loadPagos()) };
+  saveDemoPedidos([...pedidos, nueva]);
   return nueva;
 };
 

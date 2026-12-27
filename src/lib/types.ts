@@ -287,6 +287,8 @@ export interface Pedido {
   canal?: CanalPedido;
   /** La cargó y la cobra la cajera en Cobros: no es una comanda ni pasa por cocina (ver ventaDirecta.ts). */
   venta_directa?: boolean;
+  /** Número corrido de la venta directa (ver numeroVenta.ts). */
+  numero_venta?: number;
   /** Pedido solo para cocina, sin precios, de una venta directa ya cobrada (ver pedidoCocina.ts). */
   solo_cocina?: boolean;
   venta_id?: string;
@@ -425,6 +427,8 @@ export interface PedidoItem {
   /** Cuándo cocina lo marcó listo: ahí se frena el reloj del ítem. */
   listo_at?: string;
   entregado_at?: string;
+  /** Cuándo salió en papel para cocina: ahí deja de verse en la pantalla (ver impresoCocina.ts). */
+  impreso_at?: string;
   /** Cargado en una comanda ya enviada y todavía no mandado: cocina no lo ve hasta que lo envíen. */
   sin_enviar?: boolean;
   /** Anulado después de salir de cocina: quién y por qué. */

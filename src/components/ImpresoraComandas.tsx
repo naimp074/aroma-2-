@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { usePedidos } from '../lib/demoStore';
+import { marcarImpreso } from '../lib/impresoCocina';
 import { loadProductos } from '../lib/productosStore';
 import {
   cargarImpresas,
@@ -20,15 +21,20 @@ export default function ImpresoraComandas() {
   const pedidos = usePedidos();
 
   useEffect(() => {
-    if (!activa) return;
     // Se relee justo antes: si hay dos pestañas abiertas, la segunda ya ve lo que imprimió la primera.
     let registro = cargarImpresas();
-    const pendientes = comandasPendientes(pedidos, registro);
+    const pendientes = comandasPendientes(pedidos, registro)
+      // Lo que esta compu sacó en papel y después se anuló se avisa siempre: ya no está en la pantalla de cocina.
+      .filter(c => activa || c.tipo === 'anulacion');
     if (!pendientes.length) return;
     pendientes.forEach(comanda => { registro = registrarImpresa(registro, comanda); });
     guardarImpresas(registro);
     const catalogo = loadProductos();
-    pendientes.forEach(comanda => { void imprimirHtml(htmlComanda(comanda, catalogo)); });
+    pendientes.forEach(comanda => {
+      void imprimirHtml(htmlComanda(comanda, catalogo)).then(() => {
+        if (comanda.tipo !== 'anulacion') marcarImpreso(comanda.pedido.id, comanda.items.map(i => i.id));
+      });
+    });
   }, [activa, pedidos]);
 
   return null;

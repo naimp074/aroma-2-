@@ -1,13 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Clock, Check, ChefHat, Bell, AlertCircle, Maximize2, Printer, X, Eye } from 'lucide-react';
-import type { Pedido, EstadoItem } from '../lib/types';
+import { Clock, ChefHat, History, Maximize2, Printer, X, Eye } from 'lucide-react';
+import type { Pedido, PedidoItem } from '../lib/types';
 import { loadDemoPedidos, saveDemoPedidos, usePedidos } from '../lib/demoStore';
 import { canalDe, etiquetaPedido } from '../lib/pedidosCanal';
 import { DetalleItem } from '../components/OpcionesProducto';
-import RelojItem from '../components/RelojItem';
-import { conEstado } from '../lib/tiempoItem';
-import { itemsParaCocina } from '../lib/cobroComanda';
-import { activarImpresionAuto, htmlComanda, imprimirHtml, useImpresionAuto } from '../lib/comandaCocina';
+import { cantidadYProducto, textoCantidad } from '../lib/cantidades';
+import { itemsEnPantalla, marcarImpreso, ultimosImpresos } from '../lib/impresoCocina';
+import { activarImpresionAuto, cargarImpresas, guardarImpresas, htmlComanda, imprimirHtml, registrarImpresa, useImpresionAuto } from '../lib/comandaCocina';
 import { loadProductos } from '../lib/productosStore';
 import { useStore } from '../lib/storeSync';
 import { demoraCocinaEvento, loadDemorasCocina, resumenDemoras } from '../lib/sync/demoraCocina';
@@ -23,13 +22,6 @@ const colorCanal: Record<string, string> = {
   pedidosya: 'bg-rose-100 text-rose-700',
 };
 
-const estadoConfig: Record<string, { label: string; color: string; bg: string; action: string; next: EstadoItem }> = {
-  pendiente: { label: 'Nuevo', color: 'text-yellow-700', bg: 'bg-yellow-100', action: 'Iniciar', next: 'en_preparacion' },
-  en_preparacion: { label: 'En preparación', color: 'text-orange-700', bg: 'bg-orange-100', action: 'Marcar listo', next: 'listo' },
-  listo: { label: 'Listo', color: 'text-emerald-700', bg: 'bg-emerald-100', action: 'Marcar entregado', next: 'entregado' },
-  entregado: { label: 'Entregado', color: 'text-slate-500', bg: 'bg-slate-100', action: '', next: 'entregado' },
-};
-
 export default function Cocina() {
   const pedidos = usePedidos();
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -39,6 +31,8 @@ export default function Cocina() {
   const [verDemoras, setVerDemoras] = useState(false);
   // Comanda abierta en grande (para leerla bien en la tablet).
   const [abiertaId, setAbiertaId] = useState<string | null>(null);
+  const [imprimiendo, setImprimiendo] = useState<string | null>(null);
+  const [verImpresos, setVerImpresos] = useState(false);
   const impresionAuto = useImpresionAuto();
   const { user } = useAuth();
 
@@ -58,10 +52,16 @@ export default function Cocina() {
   const enPantallaDesde = (pedidoId: string, enviadoAt: string) =>
     listaDemoras.find(d => d.pedido_id === pedidoId && d.enviado_at === enviadoAt)?.llegado_at || enviadoAt;
 
-  /** Vuelve a sacar en papel lo que está en cocina de esa comanda. */
-  const reimprimir = (pedido: Pedido) => {
-    const items = itemsParaCocina(pedido).filter(i => i.estado !== 'entregado');
-    if (items.length) void imprimirHtml(htmlComanda({ pedido, items, tipo: 'reimpresion' }, loadProductos()));
+  /** Saca la comanda en papel. Al terminar de imprimirse se va de la pantalla, en todos los equipos. */
+  const imprimir = (pedido: Pedido, items: PedidoItem[], tipo: 'nueva' | 'reimpresion') => {
+    if (!items.length || imprimiendo) return;
+    setImprimiendo(pedido.id);
+    // Queda anotado en esta compu: no sale repetida y, si se anula, sale el aviso.
+    guardarImpresas(registrarImpresa(cargarImpresas(), { pedido, items, tipo }));
+    void imprimirHtml(htmlComanda({ pedido, items, tipo }, loadProductos())).then(() => {
+      marcarImpreso(pedido.id, items.map(i => i.id));
+      setImprimiendo(null);
+    });
   };
 
   useEffect(() => {
@@ -114,97 +114,19 @@ export default function Cocina() {
     return 'text-red-600';
   };
 
-  const advanceItemState = (pedidoId: string, itemId: string) => {
-    saveDemoPedidos(loadDemoPedidos().map(p => {
-      if (p.id !== pedidoId) return p;
-      const items = p.items?.map(item => {
-        if (item.id !== itemId) return item;
-        const next = estadoConfig[item.estado]?.next || item.estado;
-        return conEstado(item, next);
-      });
-      const enviados = (items || []).filter(i => !i.sin_enviar);
-      const allDone = enviados.every(i => i.estado === 'entregado' || i.estado === 'cancelado');
-      const allReady = enviados.every(i => i.estado === 'listo' || i.estado === 'entregado' || i.estado === 'cancelado');
-      return {
-        ...p,
-        items,
-        estado: allDone ? 'entregado' : allReady ? 'listo' : p.estado,
-      } as Pedido;
-    }));
-  };
-
-  /** Pasa a "listo" todo lo que todavía se está haciendo en esa comanda. */
-  const marcarTodoListo = (pedidoId: string) => {
-    saveDemoPedidos(loadDemoPedidos().map(p => {
-      if (p.id !== pedidoId) return p;
-      const items = p.items?.map(item =>
-        !item.sin_enviar && (item.estado === 'pendiente' || item.estado === 'en_preparacion') ? conEstado(item, 'listo') : item
-      );
-      const enviados = (items || []).filter(i => !i.sin_enviar);
-      const allReady = enviados.every(i => i.estado === 'listo' || i.estado === 'entregado' || i.estado === 'cancelado');
-      return { ...p, items, estado: allReady ? 'listo' : p.estado } as Pedido;
-    }));
-  };
-
-  const colorBoton = (estado: EstadoItem) =>
-    estado === 'pendiente'
-      ? 'bg-orange-500 hover:bg-orange-400 text-white'
-      : estado === 'en_preparacion'
-      ? 'bg-emerald-500 hover:bg-emerald-400 text-white'
-      : estado === 'listo'
-      ? 'bg-blue-500 hover:bg-blue-400 text-white'
-      : 'bg-slate-200 text-slate-500';
-
-  // Se mira lo que tiene cada producto, no el estado de la comanda: una comanda marcada "entregada"
-  // que recibió un agregado tiene que aparecer igual (antes quedaba oculta para cocina).
-  const enCocina = pedidos.filter(p =>
-    p.estado !== 'abierto' && p.estado !== 'cobrado' && p.estado !== 'cuenta_corriente' && p.estado !== 'cancelado'
-  );
-  // Lo que la moza cargó y todavía no envió no aparece hasta que lo mande.
-  const activeOrders = enCocina.filter(p => itemsParaCocina(p).some(i => i.estado !== 'entregado'));
-  const pendingItems = enCocina.flatMap(p => itemsParaCocina(p).filter(i => i.estado === 'pendiente')).length;
-  const inProgressItems = enCocina.flatMap(p => itemsParaCocina(p).filter(i => i.estado === 'en_preparacion')).length;
-  const readyItems = enCocina.flatMap(p => itemsParaCocina(p).filter(i => i.estado === 'listo')).length;
+  // Se mira lo que tiene cada producto, no el estado de la comanda: un agregado tiene que aparecer igual.
+  // Lo que la moza cargó y no envió no aparece hasta que lo mande; lo que ya salió en papel, tampoco.
+  const activeOrders = pedidos.filter(p => itemsEnPantalla(p).length > 0);
+  const impresos = ultimosImpresos(pedidos, currentTime.getTime());
   const abiertaPedido = abiertaId ? activeOrders.find(p => p.id === abiertaId) || null : null;
   // Una comanda sin "Recibido" no se abre en grande: primero hay que tocar Recibido.
   const abierta = abiertaPedido && !envioSinRecibir(abiertaPedido, currentTime.getTime()) ? abiertaPedido : null;
 
   return (
     <div className="h-full flex flex-col space-y-4">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 flex items-center gap-3">
-          <AlertCircle className="text-yellow-600" size={20} />
-          <div>
-            <p className="text-xl font-bold text-yellow-800">{pendingItems}</p>
-            <p className="text-xs text-yellow-600">Nuevos</p>
-          </div>
-        </div>
-        <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 flex items-center gap-3">
-          <ChefHat className="text-orange-600" size={20} />
-          <div>
-            <p className="text-xl font-bold text-orange-800">{inProgressItems}</p>
-            <p className="text-xs text-orange-600">En preparación</p>
-          </div>
-        </div>
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-3">
-          <Check className="text-emerald-600" size={20} />
-          <div>
-            <p className="text-xl font-bold text-emerald-800">{readyItems}</p>
-            <p className="text-xs text-emerald-600">Listos para servir</p>
-          </div>
-        </div>
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center gap-3">
-          <Bell className="text-blue-600" size={20} />
-          <div>
-            <p className="text-xl font-bold text-blue-800">{activeOrders.length}</p>
-            <p className="text-xs text-blue-600">Pedidos activos</p>
-          </div>
-        </div>
-      </div>
-
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-slate-800">Pedidos en cocina</h2>
+          <h2 className="font-semibold text-slate-800">Pedidos en cocina{activeOrders.length > 0 && ` (${activeOrders.length})`}</h2>
           {!pantallaPrendida && (
             <p className="text-xs text-amber-700 mt-0.5" title="Este navegador no deja mantener la pantalla prendida: configurá el equipo para que no se apague.">
               Esta pantalla se puede apagar sola: si se apaga, las comandas llegan recién al prenderla.
@@ -223,9 +145,18 @@ export default function Cocina() {
           )}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
+        {impresos.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setVerImpresos(true)}
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+          >
+            <History size={14} />Últimos impresos
+          </button>
+        )}
         <label
           className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${impresionAuto ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600'}`}
-          title="Solo en esta compu: cada comanda que llega sale sola por la impresora. Las que ya están en pantalla no se imprimen."
+          title="Solo en esta compu: cada comanda que llega sale sola por la impresora y se va de la pantalla. Las que ya están en pantalla no se imprimen solas."
         >
           <input
             type="checkbox"
@@ -261,7 +192,7 @@ export default function Cocina() {
           {activeOrders.map(pedido => {
             const { min, sec, total } = getElapsed(pedido.hora_apertura);
             const timerColor = getTimerColor(total);
-            const activeItems = itemsParaCocina(pedido).filter(i => i.estado !== 'entregado');
+            const activeItems = itemsEnPantalla(pedido);
             const sinRecibir = envioSinRecibir(pedido, currentTime.getTime());
 
             if (sinRecibir) {
@@ -299,9 +230,7 @@ export default function Cocina() {
               <div
                 key={pedido.id}
                 className={`bg-white rounded-2xl border-2 overflow-hidden ${
-                  activeItems.some(i => i.estado === 'listo')
-                    ? 'border-emerald-300 shadow-emerald-50 shadow-lg'
-                    : total > 900
+                  total > 900
                     ? 'border-red-300 shadow-red-50 shadow-lg'
                     : 'border-slate-200'
                 }`}
@@ -311,7 +240,7 @@ export default function Cocina() {
                   onClick={() => setAbiertaId(pedido.id)}
                   aria-label={`Ver en grande la comanda de ${etiquetaPedido(pedido)}`}
                   className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left ${
-                  activeItems.some(i => i.estado === 'listo') ? 'bg-emerald-50' : total > 900 ? 'bg-red-50' : 'bg-slate-50'
+                  total > 900 ? 'bg-red-50' : 'bg-slate-50'
                 }`}>
                   <div className="min-w-0">
                     <span className="text-lg font-bold text-slate-800">{etiquetaPedido(pedido)}</span>
@@ -328,46 +257,27 @@ export default function Cocina() {
                     <span className="flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-xs font-semibold text-slate-600 border border-slate-200">
                       <Maximize2 size={13} />Ver
                     </span>
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      onClick={e => { e.stopPropagation(); reimprimir(pedido); }}
-                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); reimprimir(pedido); } }}
-                      aria-label={`Imprimir la comanda de ${etiquetaPedido(pedido)}`}
-                      title="Imprimir comanda"
-                      className="flex items-center rounded-lg bg-white px-2 py-1 text-slate-600 border border-slate-200 hover:bg-slate-100"
-                    >
-                      <Printer size={13} />
-                    </span>
                   </div>
                 </button>
 
                 <div className="p-4 space-y-2">
-                  {itemsParaCocina(pedido).map(item => {
-                    const cfg = estadoConfig[item.estado];
-                    return (
-                      <div key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 rounded-xl bg-slate-50">
-                        <div className="flex-1 min-w-[10rem]">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${cfg?.bg} ${cfg?.color}`}>{cfg?.label}</span>
-                            <RelojItem item={item} />
-                          </div>
-                          <p className="mt-1 text-base font-semibold text-slate-800 break-words">
-                            <span className="font-bold text-slate-900">{item.cantidad}×</span> {item.producto?.nombre}
-                          </p>
-                          <DetalleItem opciones={item.opciones} observaciones={item.observaciones} className="text-sm font-medium" />
-                        </div>
-                        {item.estado !== 'entregado' && (
-                          <button
-                            onClick={() => advanceItemState(pedido.id, item.id)}
-                            className={`flex-shrink-0 min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold transition-all ${colorBoton(item.estado)}`}
-                          >
-                            {cfg?.action}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {activeItems.map(item => (
+                    <div key={item.id} className="p-3 rounded-xl bg-slate-50">
+                      <p className="text-base font-semibold text-slate-800 break-words">
+                        <span className="font-bold text-slate-900">{textoCantidad(item.cantidad)}×</span> {item.producto?.nombre}
+                      </p>
+                      <DetalleItem opciones={item.opciones} observaciones={item.observaciones} className="text-sm font-medium" />
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => imprimir(pedido, activeItems, 'nueva')}
+                    disabled={Boolean(imprimiendo)}
+                    aria-label={`Imprimir la comanda de ${etiquetaPedido(pedido)}`}
+                    className="w-full min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <Printer size={16} />{imprimiendo === pedido.id ? 'Imprimiendo…' : 'Imprimir'}
+                  </button>
                 </div>
               </div>
             );
@@ -377,8 +287,7 @@ export default function Cocina() {
 
       {abierta && (() => {
         const { min, sec, total } = getElapsed(abierta.hora_apertura);
-        const items = itemsParaCocina(abierta);
-        const quedanEnCocina = items.some(i => i.estado === 'pendiente' || i.estado === 'en_preparacion');
+        const items = itemsEnPantalla(abierta);
         return (
           <div className="fixed inset-0 z-50 flex flex-col bg-white" role="dialog" aria-label={`Comanda de ${etiquetaPedido(abierta)}`}>
             <div className={`flex items-start justify-between gap-4 px-5 py-4 border-b ${total > 900 ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-200'}`}>
@@ -410,48 +319,65 @@ export default function Cocina() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
-              {items.map(item => {
-                const cfg = estadoConfig[item.estado];
-                return (
-                  <div key={item.id} className={`flex flex-wrap items-center gap-4 rounded-2xl border-2 p-4 ${item.estado === 'entregado' ? 'border-slate-100 opacity-60' : 'border-slate-200'}`}>
-                    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-3xl font-extrabold text-white">
-                      {item.cantidad}
-                    </span>
-                    <div className="flex-1 min-w-[12rem]">
-                      <p className="text-2xl sm:text-3xl font-bold text-slate-900 break-words">{item.producto?.nombre}</p>
-                      <DetalleItem opciones={item.opciones} observaciones={item.observaciones} className="text-lg sm:text-xl font-semibold" />
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <span className={`px-3 py-1 rounded-full text-sm font-semibold ${cfg?.bg} ${cfg?.color}`}>{cfg?.label}</span>
-                        <RelojItem item={item} className="text-sm" />
-                      </div>
-                    </div>
-                    {item.estado !== 'entregado' && (
-                      <button
-                        onClick={() => advanceItemState(abierta.id, item.id)}
-                        className={`min-h-[64px] min-w-[10rem] px-6 rounded-2xl text-lg font-bold transition-all ${colorBoton(item.estado)}`}
-                      >
-                        {cfg?.action}
-                      </button>
-                    )}
+              {items.map(item => (
+                <div key={item.id} className="flex flex-wrap items-center gap-4 rounded-2xl border-2 border-slate-200 p-4">
+                  <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-3xl font-extrabold text-white">
+                    {textoCantidad(item.cantidad)}
+                  </span>
+                  <div className="flex-1 min-w-[12rem]">
+                    <p className="text-2xl sm:text-3xl font-bold text-slate-900 break-words">{item.producto?.nombre}</p>
+                    <DetalleItem opciones={item.opciones} observaciones={item.observaciones} className="text-lg sm:text-xl font-semibold" />
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
 
-            {quedanEnCocina && (
-              <div className="border-t border-slate-200 p-4">
-                <button
-                  type="button"
-                  onClick={() => marcarTodoListo(abierta.id)}
-                  className="w-full min-h-[64px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-xl font-bold text-white flex items-center justify-center gap-2"
-                >
-                  <Check size={24} />Marcar toda la comanda como lista
-                </button>
-              </div>
-            )}
+            <div className="border-t border-slate-200 p-4">
+              <button
+                type="button"
+                onClick={() => imprimir(abierta, items, 'nueva')}
+                disabled={Boolean(imprimiendo)}
+                className="w-full min-h-[64px] rounded-2xl bg-slate-800 hover:bg-slate-700 text-xl font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Printer size={24} />{imprimiendo === abierta.id ? 'Imprimiendo…' : 'Imprimir'}
+              </button>
+            </div>
           </div>
         );
       })()}
+      {verImpresos && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-label="Últimos impresos">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-100 p-4">
+              <div>
+                <h3 className="font-bold text-slate-800">Últimos impresos</h3>
+                <p className="text-sm text-slate-500">Si se trabó el papel o se perdió, volvé a sacarlo.</p>
+              </div>
+              <button type="button" onClick={() => setVerImpresos(false)} aria-label="Cerrar" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><X size={18} /></button>
+            </div>
+            <ul className="divide-y divide-slate-100 overflow-y-auto">
+              {impresos.map(({ pedido, items, at }) => (
+                <li key={pedido.id} className="flex items-center gap-3 p-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-slate-800">
+                      {etiquetaPedido(pedido)} <span className="font-normal text-slate-500">{new Date(at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span>
+                    </p>
+                    <p className="text-sm text-slate-600 break-words">{items.map(i => cantidadYProducto(i.cantidad, i.producto?.nombre || 'Producto')).join(', ')}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => imprimir(pedido, items, 'reimpresion')}
+                    disabled={Boolean(imprimiendo)}
+                    className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Printer size={15} />Reimprimir
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
       {verDemoras && <DetalleDemorasCocina demoras={listaDemoras} onClose={() => setVerDemoras(false)} />}
     </div>
   );

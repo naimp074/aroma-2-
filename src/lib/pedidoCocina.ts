@@ -41,7 +41,7 @@ export const armarPedidoDeCocina = (venta: Pedido, anteriores: Pedido[], at = ne
   if (!items.length) return null;
   const detalle = items.map(i => `${i.cantidad}x ${i.producto?.nombre || 'Producto'}`).join(', ');
   return {
-    id, venta_id: venta.id, solo_cocina: true, mesa_id: '', canal: 'mostrador', cliente_nombre: venta.cliente_nombre,
+    id, venta_id: venta.id, numero_venta: venta.numero_venta, solo_cocina: true, mesa_id: '', canal: 'mostrador', cliente_nombre: venta.cliente_nombre,
     empleado_id: venta.empleado_id, empleado: venta.empleado, cantidad_personas: 0, estado: 'en_preparacion',
     subtotal: 0, descuento: 0, recargo: 0, total: 0, observaciones: venta.observaciones || '',
     hora_apertura: at, created_at: at, updated_at: at, items,

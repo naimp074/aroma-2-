@@ -361,6 +361,8 @@ test('dividir una venta directa entre dos personas', async () => {
 test('al cobrar, el pedido llega solo a la pantalla de cocina; si se anula, se va', async () => {
   const { context, page: caja, errores } = await sesion();
   await abrirYVender(caja);
+  // Se imprime de mentira: solo avisa que terminó.
+  await context.addInitScript(() => { window.print = () => setTimeout(() => window.dispatchEvent(new Event('afterprint')), 0); });
   const cocina = await context.newPage();
   cocina.on('pageerror', e => errores.push(e.message));
   await cocina.goto(BASE);
@@ -378,20 +380,95 @@ test('al cobrar, el pedido llega solo a la pantalla de cocina; si se anula, se v
   await cocina.getByText('sin cebolla').waitFor();
   await cocina.getByText('Mostrador').first().waitFor();
   assert.equal(await cocina.getByText(/10[.]000/).count(), 0, 'cocina no ve precios');
-  await cocina.getByRole('button', { name: 'Iniciar' }).click();
-  await cocina.getByRole('button', { name: 'Marcar listo' }).click();
-  await cocina.getByRole('button', { name: 'Marcar entregado' }).click();
+  assert.equal(await cocina.getByRole('button', { name: /Iniciar|Marcar/i }).count(), 0, 'cocina no marca estados');
+  await cocina.getByRole('button', { name: /^Imprimir la comanda/ }).click();
   await cocina.getByText('Sin pedidos pendientes').waitFor();
+  await cocina.getByRole('button', { name: 'Últimos impresos' }).click();
+  await cocina.getByText('2x Hamburguesa').waitFor();
+  await cocina.getByRole('button', { name: 'Reimprimir' }).click();
+  await cocina.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   await caja.getByRole('button', { name: 'Finalizar sin imprimir' }).click();
   await producto(caja, 'Gaseosa').click();
   await caja.getByRole('button', { name: 'Cobrar 2.000' }).click();
-  await cocina.getByRole('button', { name: 'Iniciar' }).waitFor();
+  await cocina.getByRole('button', { name: /^Imprimir la comanda/ }).waitFor();
   await caja.getByRole('button', { name: 'Anular cobro y devolver el stock' }).click();
   await cocina.getByText('Sin pedidos pendientes').waitFor();
 
   const pagos = await leerStore(caja, 'restaurant-pagos');
   assert.equal(pagos.length, 1, 'el pedido de cocina no cuenta como venta');
+  assert.deepEqual(errores, []);
+  await context.close();
+});
+
+test('con los tickets activados, un solo toque en Cobrar manda los 3 a la impresora', async () => {
+  const { context, page, errores } = await sesion();
+  // Se anota cada hoja que se manda a imprimir, sin imprimir de verdad.
+  await context.addInitScript(() => {
+    window.print = () => { window.top.__hojas = [...(window.top.__hojas || []), document.body.innerText]; setTimeout(() => window.dispatchEvent(new Event('afterprint')), 0); };
+  });
+  await abrirYVender(page);
+  await page.getByLabel(/Imprimir los 3 tickets/).check();
+  const hojas = () => page.evaluate(() => window.__hojas || []);
+  const esperar = n => page.waitForFunction(x => (window.__hojas || []).length === x, n);
+  await page.getByRole('button', { name: 'Imprimir prueba' }).click();
+  await esperar(3);
+  await page.evaluate(() => { window.__hojas = []; });
+
+  await producto(page, 'Hamburguesa').click();
+  await page.getByRole('button', { name: 'Cobrar 5.000' }).click();
+  await page.getByText('Se mandaron 3 tickets a la impresora').waitFor();
+  await esperar(3);
+  const [uno, dos, tres] = await hojas();
+  assert.match(uno, /MOSTRADOR[\s\S]*Venta: # 1[\s\S]*Cocina[\s\S]*Hamburguesa/);
+  assert.equal(uno, dos);
+  assert.match(tres, /CONTROL DE MESA[\s\S]*Pedido: #1[\s\S]*5\.000,00[\s\S]*Efectivo[\s\S]*NO VALIDO COMO FACTURA/);
+
+  await page.getByRole('button', { name: 'Reimprimir tickets' }).click();
+  await esperar(6);
+  // Ya está en papel: no ocupa la pantalla de cocina.
+  const impreso = () => page.evaluate(() => JSON.parse(localStorage.getItem('restaurant-demo-pedidos')).filter(p => p.solo_cocina).every(p => p.items.every(i => i.impreso_at)));
+  await page.waitForTimeout(700);
+  assert.ok(await impreso());
+  // Si se anula, cocina recibe el aviso en papel.
+  await page.getByRole('button', { name: 'Anular cobro y devolver el stock' }).click();
+  await esperar(7);
+  assert.match((await hojas())[6], /ANULADO/);
+  assert.deepEqual(errores, []);
+  await context.close();
+});
+
+test('los tickets también salen al pasar a cuenta corriente', async () => {
+  const { context, page, errores } = await sesion();
+  await context.addInitScript(() => {
+    window.print = () => { window.top.__hojas = [...(window.top.__hojas || []), document.body.innerText]; setTimeout(() => window.dispatchEvent(new Event('afterprint')), 0); };
+  });
+  await abrirYVender(page);
+  await page.getByLabel(/Imprimir los 3 tickets/).check();
+  await producto(page, 'Gaseosa').click();
+  await page.getByRole('button', { name: 'Pasar a cuenta corriente' }).click();
+  await page.getByRole('button', { name: 'Nueva cuenta' }).click();
+  await page.getByPlaceholder(/nombre/i).last().fill('Juan Pérez');
+  await page.getByRole('button', { name: 'Guardar cliente' }).click();
+  await page.getByRole('button', { name: 'Confirmar consumo a cuenta' }).click();
+  await page.waitForFunction(() => (window.__hojas || []).length === 3);
+  assert.match((await page.evaluate(() => window.__hojas))[2], /A cuenta corriente[\s\S]*2\.000,00/);
+  assert.deepEqual(errores, []);
+  await context.close();
+});
+
+test('Reportes tiene la pestaña de lo vendido con ARCA, por día, semana y mes', async () => {
+  const { context, page, errores } = await sesion();
+  await entrar(page, 'Admin');
+  await page.goto(`${BASE}/#/reportes`);
+  await page.getByRole('button', { name: 'Vendido', exact: true }).click();
+  for (const periodo of ['Semana', 'Mes', 'Día']) {
+    await page.getByRole('button', { name: periodo, exact: true }).click();
+    await page.getByText('No hay ventas con ARCA en este período.').waitFor();
+  }
+  assert.ok(await page.getByRole('button', { name: 'Siguiente' }).isDisabled(), 'no se puede ir al futuro');
+  await page.getByRole('button', { name: 'Anterior' }).click();
+  assert.ok(await page.getByRole('button', { name: 'Siguiente' }).isEnabled());
   assert.deepEqual(errores, []);
   await context.close();
 });
