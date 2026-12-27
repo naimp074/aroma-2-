@@ -60,7 +60,7 @@ import { estiloSeccionTicket, htmlItemsPorSeccion } from '../lib/seccionesTicket
 import { nombreDelLocal } from '../lib/nombreLocal';
 import {
   anularTicket, cobroEnCurso, conEvento, describirReparto, estadoCobro, estadoCobroConfig, importeFijado, marcarPagada, marcarTicketEmitido,
-  nombreMedio, pagoIdDeSolicitud, rechazarSolicitud, solicitudDesactualizada, type Actor,
+  nombreMedio, pagoIdDeSolicitud, puedeCambiarPrecio, rechazarSolicitud, solicitudDesactualizada, type Actor,
 } from '../lib/cobroComanda';
 import PedirMotivo from '../components/PedirMotivo';
 import DetalleArqueo from '../components/DetalleArqueo';
@@ -68,8 +68,9 @@ import { confirmarSubida, type ResultadoSubida } from '../lib/sync/cliente';
 import { imprimirCierre } from '../lib/ticketCierre';
 import ImpresionTickets from '../components/ImpresionTickets';
 import { cargarAjustesTickets, imprimirTicketsVenta, pagosDelCobro } from '../lib/ticketsVenta';
+import PrecioVenta from '../components/PrecioVenta';
 import CatalogoVenta from '../components/CatalogoVenta';
-import { agregarAVenta, bloqueoVenta, conAclaracion, conCantidad, editarVenta, esVentaDirecta, vaciarVenta } from '../lib/ventaDirecta';
+import { agregarAVenta, bloqueoVenta, conAclaracion, conCantidad, conPrecio, editarVenta, esVentaDirecta, vaciarVenta } from '../lib/ventaDirecta';
 
 type TipoDocumentoCliente = 'DNI' | 'CUIT' | 'CUIL';
 
@@ -1974,6 +1975,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                 {getActiveItems(selectedPedido).map(item => {
                   const poner = (cantidad: number) => cambiarVenta(() => editarVenta(selectedPedido.id, p => conCantidad(p, item.id, cantidad)));
                   const nombre = item.producto?.nombre || 'Producto';
+                  const ponerPrecio = (precio: number) => cambiarVenta(() => editarVenta(selectedPedido.id, p => conPrecio(p, item.id, precio, actor)));
                   return (
                     <li key={item.id} className="py-2 first:pt-0">
                       <div className="flex items-start justify-between gap-3">
@@ -1994,9 +1996,17 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                           className="w-14 h-9 rounded-lg border border-slate-200 text-center text-sm font-bold outline-none focus:border-amber-400"
                         />
                         <button onClick={() => poner(item.cantidad + 1)} aria-label={`Agregar uno de ${nombre}`} className="w-9 h-9 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-600"><Plus size={14} /></button>
-                        <span className="text-xs text-slate-400 ml-1 whitespace-nowrap">{formatMoney(item.precio_unitario)} c/u</span>
+                        {puedeCambiarPrecio(user?.rol)
+                          ? <PrecioVenta nombre={nombre} precio={item.precio_unitario} onCambiar={ponerPrecio} />
+                          : <span className="text-xs text-slate-400 ml-1 whitespace-nowrap">{formatMoney(item.precio_unitario)} c/u</span>}
                         <button onClick={() => poner(0)} aria-label={`Sacar ${nombre}`} className="ml-auto w-9 h-9 rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 flex items-center justify-center"><Trash2 size={15} /></button>
                       </div>
+                      {item.precio_original !== undefined && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          Precio de la carta: <s>{formatMoney(item.precio_original)}</s>
+                          <button type="button" onClick={() => ponerPrecio(item.precio_original!)} aria-label={`Volver al precio de la carta de ${nombre}`} className="ml-2 font-semibold text-amber-700 hover:underline">Volver</button>
+                        </p>
+                      )}
                       <input
                         key={item.observaciones}
                         defaultValue={item.observaciones}

@@ -506,3 +506,30 @@ test('al cerrar la caja sale el arqueo completo, y se puede reimprimir desde Arq
   assert.deepEqual(errores, []);
   await context.close();
 });
+
+test('el precio se cambia en la venta, se cobra con ese y la carta no cambia', async () => {
+  const { context, page, errores } = await sesion();
+  await abrirYVender(page);
+  await producto(page, 'Hamburguesa').click();
+  await producto(page, 'Gaseosa').click();
+  const precio = page.getByLabel('Precio de Hamburguesa en esta venta');
+  await precio.fill('4500');
+  await precio.press('Enter');
+  await page.getByText('Precio de la carta: $5.000').waitFor();
+  await page.getByRole('button', { name: 'Cobrar 6.500' }).waitFor();
+  if (process.env.FOTO) await page.screenshot({ path: '/tmp/precio.png' });
+  await page.getByRole('button', { name: /Volver al precio de la carta/ }).click();
+  await page.getByRole('button', { name: 'Cobrar 7.000' }).waitFor();
+  // Sin apretar Enter: al tocar Cobrar toma lo que está escrito.
+  await precio.fill('4.000');
+  await page.getByRole('button', { name: /^Cobrar / }).click();
+  await page.getByText('Pago registrado').waitFor();
+  const [pago] = await leerStore(page, 'restaurant-pagos');
+  assert.equal(pago.total_cobrado, 6000);
+  assert.equal((await leerStore(page, 'restaurant-productos')).find(p => p.nombre === 'Hamburguesa').precio_venta, 5000);
+  await page.getByRole('button', { name: 'Finalizar sin imprimir' }).click();
+  await producto(page, 'Hamburguesa').click();
+  await page.getByRole('button', { name: 'Cobrar 5.000' }).waitFor();
+  assert.deepEqual(errores, []);
+  await context.close();
+});

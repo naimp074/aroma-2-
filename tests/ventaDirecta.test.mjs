@@ -211,3 +211,31 @@ test('un producto que llega después de imprimir vuelve a mostrar solo lo nuevo'
   const pedido = { id: 'x', estado: 'en_preparacion', items: [{ id: 'a', estado: 'pendiente', impreso_at: 'x' }, { id: 'b', estado: 'pendiente' }] };
   assert.deepEqual(v.itemsEnPantalla(pedido).map(i => i.id), ['b']);
 });
+
+test('cambiar el precio vale solo para esa venta: la carta y las demás quedan igual', () => {
+  const cajera = { id: 'e', nombre: 'Ana', rol: 'cajero' };
+  const producto = { ...cafe, precio_venta: 5000 };
+  storage.set('restaurant-productos', JSON.stringify([producto]));
+  const carta = storage.get('restaurant-productos');
+  const otra = v.agregarAVenta(undefined, producto, ana);
+  const venta = v.agregarAVenta(undefined, producto, ana);
+  const item = venta.items[0].id;
+  v.editarVenta(venta.id, p => v.conCantidad(p, item, 2));
+  const con = v.editarVenta(venta.id, p => v.conPrecio(p, item, 4500, cajera));
+  assert.equal(con.total, 9000);
+  assert.equal(con.items[0].precio_original, 5000);
+  assert.match(con.historial.at(-1).detalle, /5\.000 → \$4\.500/);
+  assert.equal(con.historial.at(-1).usuario_nombre, 'Ana');
+  assert.equal(storage.get('restaurant-productos'), carta, 'la carta no se toca');
+  assert.equal(producto.precio_venta, 5000);
+  assert.equal(v.loadDemoPedidos().find(p => p.id === otra.id).total, 5000, 'la otra venta tampoco');
+  const mas = v.agregarAVenta(venta.id, producto, ana);
+  assert.deepEqual(mas.items.map(i => i.precio_unitario), [4500, 5000], 'el que se agrega después sale al precio de la carta');
+  const vuelta = v.editarVenta(venta.id, p => v.conPrecio(p, item, 5000, cajera));
+  assert.equal(vuelta.items[0].precio_original, undefined);
+  assert.throws(() => v.editarVenta(venta.id, p => v.conPrecio(p, item, 1, { ...cajera, rol: 'moza' })), /Solo admin/);
+});
+
+test('el precio se entiende como se escribe acá', () => {
+  assert.deepEqual(['4500', '4.500', '1.234.567', '4.500,50', '0,5', '0.5', '$ 900', '', 'abc', '-5'].map(v.leerPrecio), [4500, 4500, 1234567, 4500.5, 0.5, 0.5, 900, null, null, null]);
+});

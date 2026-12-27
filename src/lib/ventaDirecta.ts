@@ -1,5 +1,5 @@
 import type { OpcionElegida, Pedido, PedidoItem, Producto, Profile } from './types';
-import { cobroEnCurso } from './cobroComanda';
+import { cambiarPrecioItem, cobroEnCurso, type Actor } from './cobroComanda';
 import { loadDemoPedidos, saveDemoPedidos } from './demoStore';
 import { loadPagos } from './pagosStore';
 import { nuevoId } from './ids';
@@ -57,6 +57,31 @@ export const conCantidad = (pedido: Pedido, itemId: string, cantidad: number, at
 /** "Sin cebolla", "bien cocido": sale en la pantalla y en el papel de cocina. */
 export const conAclaracion = (pedido: Pedido, itemId: string, texto: string, at = new Date().toISOString()): Pedido =>
   conItems(pedido, (pedido.items || []).map(i => (i.id === itemId ? { ...i, observaciones: texto.trim(), updated_at: at } : i)), at);
+
+/** "4.500", "4500", "4500,50" o "0.5". Null si está vacío o no es un precio. */
+export const leerPrecio = (valor: string): number | null => {
+  const limpio = valor.replace(/[\s$]/g, '');
+  if (!/^\d[\d.]*(,\d*)?$/.test(limpio)) return null;
+  // El punto separa miles, salvo que no queden justo tres cifras después.
+  const miles = limpio.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(limpio);
+  const n = Number(miles ? limpio.replace(/\./g, '').replace(',', '.') : limpio);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * El precio de un producto en esta venta. La carta no se toca: la próxima vez sale con su precio de siempre.
+ * Queda anotado en la venta quién lo cambió y de cuánto a cuánto.
+ */
+export const conPrecio = (pedido: Pedido, itemId: string, precio: number, actor: Actor, at = new Date().toISOString()): Pedido => {
+  const cambiado = cambiarPrecioItem(pedido, itemId, precio, 'Cambio en caja', actor, at);
+  return conItems(cambiado, (cambiado.items || []).map(i => {
+    if (i.id !== itemId) return i;
+    const item = { ...i, subtotal: redondear(i.precio_unitario * i.cantidad) };
+    // Volvió al de la carta: ya no hay nada que mostrar tachado.
+    if (item.precio_original === item.precio_unitario) delete item.precio_original;
+    return item;
+  }), at);
+};
 
 export const ventaVacia = (empleado?: Profile | null, at = new Date().toISOString()): Pedido => ({
   id: nuevoId('ped'),
