@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { X, Lock, Unlock, Wallet, ArrowLeftRight, Receipt, PiggyBank, HandCoins, ChevronDown } from 'lucide-react';
+import { X, Printer, Lock, Unlock, Wallet, ArrowLeftRight, Receipt, PiggyBank, HandCoins, ChevronDown } from 'lucide-react';
 import type { CajaDiaria, CuentaDinero, MetodoPago, MovimientoFinanciero, Pago } from '../lib/types';
 import { etiquetaPedido } from '../lib/pedidosCanal';
 import { gastosDeCategoria, resumenGastosCaja, type CategoriaGastoCaja } from '../lib/resumenGastosCaja';
 import { movimientosDeLaCaja, pagosDeLaCaja, recalcularEsperadoEfectivo, sinGastosRevertidos } from '../lib/esperadoCaja';
+import { imprimirCierre } from '../lib/ticketCierre';
 import { productosVendidos, ventasDeMedio, type MedioVenta } from '../lib/ventasCaja';
 
 export interface ApartadoArqueo {
@@ -187,9 +188,20 @@ export default function DetalleArqueo({ caja, pagos, movimientos, apartados, cue
               {abierta ? 'Caja abierta' : 'Caja cerrada'}
             </span>
           </div>
-          <button type="button" onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Cerrar">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {!abierta && (
+              <button
+                type="button"
+                onClick={() => void imprimirCierre(caja, pagos, movimientos)}
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Printer size={15} />Imprimir
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Cerrar">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="space-y-5 overflow-y-auto p-5">

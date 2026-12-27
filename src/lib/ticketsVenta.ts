@@ -58,8 +58,8 @@ export const useAjustesTickets = () => {
 
 export type LineaPago = { nombre: string; monto: number };
 
-const dinero = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const dos = (n: number) => String(n).padStart(2, '0');
+export const dinero = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const dos = (n: number) => String(n).padStart(2, '0');
 const fechaHora = (iso: string) => {
   const f = new Date(iso);
   return `${dos(f.getDate())}/${dos(f.getMonth() + 1)}/${dos(f.getFullYear() % 100)} ${dos(f.getHours())}:${dos(f.getMinutes())}:${dos(f.getSeconds())}`;
@@ -82,7 +82,7 @@ export const pagosDelCobro = (pago: Pago): LineaPago[] => {
 };
 
 const destinos = ['COCINA', 'MOSTRADOR'] as const;
-const cabecera = (local: string) => `<div class="local">${escaparHtml(local)}</div>`;
+export const cabecera = (local: string) => `<div class="local">${escaparHtml(local)}</div>`;
 
 /** El papel sin precios. El de cocina y el de mostrador son iguales salvo el título. */
 export const ticketPedido = (destino: 'COCINA' | 'MOSTRADOR', venta: Pedido, items: PedidoItem[], fecha: string, local: string) => `${cabecera(local)}
@@ -140,6 +140,13 @@ export const htmlTickets = (tickets: string[], ancho: AjustesTickets['ancho']) =
   .corte { display: flex; align-items: center; gap: 1ch; margin: 5px 0; }
   .corte i { flex: 1; border-top: 1px dashed #000; }
   .pie { text-align: center; margin-top: 12px; }
+  .medio { text-align: center; font-size: ${chico ? 14 : 17}px; font-weight: 700; margin-bottom: 8px; }
+  .seccion { margin: 9px 0 5px; }
+  .fuerte { font-weight: 700; }
+  .grande { font-size: ${chico ? 13 : 16}px; margin-top: 5px; }
+  .aviso { text-align: center; font-size: ${chico ? 14 : 18}px; font-weight: 700; border: 2px solid #000; margin-top: 9px; padding: 3px; }
+  .firmas { display: flex; gap: 4mm; margin-top: 14mm; font-size: ${chico ? 9 : 11}px; text-align: center; }
+  .firmas span { flex: 1; border-top: 1px solid #000; padding-top: 3px; }
   </style></head><body>${tickets.map(t => `<div class="t">${t}</div>`).join('')}</body></html>`;
 };
 

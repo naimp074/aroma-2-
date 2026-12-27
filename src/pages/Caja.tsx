@@ -65,6 +65,7 @@ import {
 import PedirMotivo from '../components/PedirMotivo';
 import DetalleArqueo from '../components/DetalleArqueo';
 import { confirmarSubida, type ResultadoSubida } from '../lib/sync/cliente';
+import { imprimirCierre } from '../lib/ticketCierre';
 import ImpresionTickets from '../components/ImpresionTickets';
 import { cargarAjustesTickets, imprimirTicketsVenta, pagosDelCobro } from '../lib/ticketsVenta';
 import CatalogoVenta from '../components/CatalogoVenta';
@@ -246,6 +247,8 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   // Conteo con falta que un admin o encargado ya vio: el segundo toque cierra igual. Si cambia el monto, se vuelve a preguntar.
   const [faltaConfirmada, setFaltaConfirmada] = useState('');
   const [mensajeCierre, setMensajeCierre] = useState('');
+  /** La caja que se acaba de cerrar acá, para volver a sacar el arqueo si se trabó el papel. */
+  const [recienCerrada, setRecienCerrada] = useState<CajaDiaria | null>(null);
   const [mensajeCierreError, setMensajeCierreError] = useState(false);
   const [showCierreCaja, setShowCierreCaja] = useState(false);
   const [arqueoAbierto, setArqueoAbierto] = useState<CajaDiaria | null>(null);
@@ -558,7 +561,10 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
     setShowCierreCaja(false);
     setCerrandoCaja(false);
     setMensajeCierreError(false);
-    setMensajeCierre('Caja cerrada.');
+    setMensajeCierre('Caja cerrada. Se mandó el arqueo a la impresora.');
+    const cerrada = loadCajasDiarias().find(caja => caja.id === cajaACerrar.id);
+    setRecienCerrada(cerrada || null);
+    if (cerrada) void imprimirCierre(cerrada, loadPagos(), loadMovimientosFinancieros());
 
     if (!aviso || modoDemo) return;
 
@@ -1679,6 +1685,15 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
             <p role="status" className={`mt-4 text-sm rounded-xl px-3 py-2 ${mensajeCierreError ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>
               {mensajeCierre}
             </p>
+          )}
+          {recienCerrada && (
+            <button
+              type="button"
+              onClick={() => void imprimirCierre(recienCerrada, loadPagos(), loadMovimientosFinancieros())}
+              className="mx-auto mt-3 flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Printer size={15} />Reimprimir arqueo
+            </button>
           )}
 
           <div className="mt-6">

@@ -80,10 +80,12 @@ const salioEfectivoDelCajon = (mov: MovimientoFinanciero) =>
  * El efectivo que salió del cajón en gastos (también sueldos y proveedores pagados en efectivo)
  * mientras la caja estuvo abierta. No cuenta anulaciones de venta ni traspasos/retiros.
  */
+export const gastosEnEfectivoDeLaCaja = (caja: CajaDiaria, movimientos: MovimientoFinanciero[]) =>
+  sinGastosRevertidos(movimientosDeLaCaja(caja, movimientos))
+    .filter(mov => salioEfectivoDelCajon(mov) && mov.origen !== 'venta' && mov.origen !== 'ajuste');
+
 export const efectivoGastadoDeLaCaja = (caja: CajaDiaria, movimientos: MovimientoFinanciero[]) =>
-  redondear(sinGastosRevertidos(movimientosDeLaCaja(caja, movimientos))
-    .filter(mov => salioEfectivoDelCajon(mov) && mov.origen !== 'venta' && mov.origen !== 'ajuste')
-    .reduce((suma, mov) => suma + mov.monto, 0));
+  redondear(gastosEnEfectivoDeLaCaja(caja, movimientos).reduce((suma, mov) => suma + mov.monto, 0));
 
 /**
  * Rehace el efectivo esperado del cajón con lo que pasó por la cuenta Caja del día mientras la caja

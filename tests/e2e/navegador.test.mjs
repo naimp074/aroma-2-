@@ -473,3 +473,36 @@ test('Reportes tiene la pestaña de lo vendido con ARCA, por día, semana y mes'
   assert.deepEqual(errores, []);
   await context.close();
 });
+
+test('al cerrar la caja sale el arqueo completo, y se puede reimprimir desde Arqueos', async () => {
+  const { context, page, errores } = await sesion();
+  await context.addInitScript(() => {
+    window.print = () => { window.top.__hojas = [...(window.top.__hojas || []), document.body.innerText]; setTimeout(() => window.dispatchEvent(new Event('afterprint')), 0); };
+  });
+  await abrirYVender(page);
+  await producto(page, 'Gaseosa').click();
+  await page.getByRole('button', { name: 'Cobrar 2.000' }).click();
+  await page.getByRole('button', { name: 'Finalizar sin imprimir' }).click();
+  await page.goto(`${BASE}/#/caja`);
+  await page.getByRole('button', { name: 'Cerrar caja / arqueo' }).click();
+  const conteo = page.locator('input[type="number"], input[inputmode]').last();
+  await conteo.fill('11500');
+  await page.getByRole('button', { name: 'Cerrar caja', exact: true }).click();
+  await page.waitForFunction(() => (window.__hojas || []).length === 1);
+  const [hoja] = await page.evaluate(() => window.__hojas);
+  assert.match(hoja, /CIERRE DE CAJA[\s\S]*Total vendido[\s\S]*2\.000,00[\s\S]*Tenía que haber[\s\S]*12\.000,00[\s\S]*Contado[\s\S]*11\.500,00[\s\S]*FALTAN \$500,00/);
+  await page.getByRole('button', { name: 'Reimprimir arqueo' }).click();
+  await page.waitForFunction(() => (window.__hojas || []).length === 2);
+  // El administrador, desde Arqueos.
+  await page.evaluate(() => localStorage.removeItem('demo_user'));
+  await page.goto(BASE);
+  await page.reload();
+  await entrar(page, 'Admin');
+  await page.goto(`${BASE}/#/caja_arqueos`);
+  await page.getByTitle('Ver el detalle del arqueo').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Imprimir' }).click();
+  await page.waitForFunction(() => (window.__hojas || []).length === 1);
+  assert.equal((await page.evaluate(() => window.__hojas))[0], hoja);
+  assert.deepEqual(errores, []);
+  await context.close();
+});
