@@ -180,7 +180,9 @@ test('al cobrar salen 2 tickets de mostrador y el control; el segundo pago de un
 
 test('contenido: mostrador sin precios, control con descuento y total, nombre del local y texto seguro', () => {
   const venta = { ...v.agregarAVenta(undefined, { ...medialuna, nombre: '1 <bocha>', precio_venta: 4000 }, ana), numero_venta: 4252 };
-  const m = v.ticketMostrador(venta, venta.items, '2026-12-26T14:54:10Z', 'Heladería & Co');
+  const m = v.ticketPedido('MOSTRADOR', venta, venta.items, '2026-12-26T14:54:10Z', 'Heladería & Co');
+  assert.match(m, /MOSTRADOR/); assert.doesNotMatch(m, /cocina/i);
+  assert.match(v.ticketPedido('COCINA', venta, venta.items, '2026-12-26T14:54:10Z', 'X'), /COCINA/);
   assert.match(m, /Heladería &amp; Co/); assert.match(m, /Venta: # 4252/); assert.match(m, /1 &lt;bocha&gt;/); assert.doesNotMatch(m, /\$/);
   const c = v.ticketControl(venta, { fecha: '2026-12-26T14:54:10Z', descuento: 400, recargo: 0, total: 3600, pagos: [{ nombre: 'Efectivo', monto: 3600 }] }, 'X');
   assert.match(c, /Pedido: #4252/); assert.match(c, /\$4\.000,00/); assert.match(c, /Descuento<\/span><span>-\$400,00/); assert.match(c, /\$3\.600,00/); assert.match(c, /DOCUMENTO NO VALIDO COMO FACTURA/);

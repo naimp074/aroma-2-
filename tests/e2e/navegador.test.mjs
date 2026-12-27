@@ -420,8 +420,9 @@ test('con los tickets activados, un solo toque en Cobrar manda los 3 a la impres
   await page.getByText('Se mandaron 3 tickets a la impresora').waitFor();
   await esperar(3);
   const [uno, dos, tres] = await hojas();
-  assert.match(uno, /MOSTRADOR[\s\S]*Venta: # 1[\s\S]*Cocina[\s\S]*Hamburguesa/);
-  assert.equal(uno, dos);
+  assert.match(uno, /COCINA[\s\S]*Venta: # 1[\s\S]*Hamburguesa/);
+  assert.match(dos, /MOSTRADOR[\s\S]*Venta: # 1[\s\S]*Hamburguesa/);
+  assert.equal(uno.replace('COCINA', 'MOSTRADOR'), dos, 'lo demás es igual');
   assert.match(tres, /CONTROL DE MESA[\s\S]*Pedido: #1[\s\S]*5\.000,00[\s\S]*Efectivo[\s\S]*NO VALIDO COMO FACTURA/);
 
   await page.getByRole('button', { name: 'Reimprimir tickets' }).click();

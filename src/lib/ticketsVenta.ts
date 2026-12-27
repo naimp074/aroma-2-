@@ -7,7 +7,7 @@ import { escaparHtml, textoOpciones } from './opcionesProducto';
 import { numeroComanda } from './pedidosCanal';
 
 /**
- * Los tickets que salen solos al cobrar una venta directa: dos de MOSTRADOR para cocina (sin precios) y el
+ * Los tickets que salen solos al cobrar una venta directa: uno para COCINA y otro para MOSTRADOR (sin precios) y el
  * CONTROL DE MESA (con precios y pagos). Usan la impresora predeterminada de la compu, sea cual sea.
  */
 export interface AjustesTickets {
@@ -81,13 +81,14 @@ export const pagosDelCobro = (pago: Pago): LineaPago[] => {
   return lineas.length ? lineas : [{ nombre: 'Efectivo', monto: pago.total_cobrado }];
 };
 
+const destinos = ['COCINA', 'MOSTRADOR'] as const;
 const cabecera = (local: string) => `<div class="local">${escaparHtml(local)}</div>`;
 
-export const ticketMostrador = (venta: Pedido, items: PedidoItem[], fecha: string, local: string) => `${cabecera(local)}
-  <div class="ancha">MOSTRADOR</div>
+/** El papel sin precios. El de cocina y el de mostrador son iguales salvo el título. */
+export const ticketPedido = (destino: 'COCINA' | 'MOSTRADOR', venta: Pedido, items: PedidoItem[], fecha: string, local: string) => `${cabecera(local)}
+  <div class="ancha">${destino}</div>
   <div>Venta: # ${escaparHtml(numeroDe(venta))}</div>
   <div>${fechaHora(fecha)}</div>
-  <div>Cocina</div>
   ${venta.cliente_nombre ? `<div>Cliente: ${escaparHtml(venta.cliente_nombre)}</div>` : ''}
   <div class="productos">${vigentes(items).map(i => {
     const detalle = [textoOpciones(i.opciones), i.observaciones].filter(Boolean).join(' · ');
@@ -163,8 +164,8 @@ export const imprimirTicketsVenta = (
   const tickets: string[] = [];
   let saleCocina = false;
   if (cocina && items.length && (reimprimir || items.some(i => !registro[i.id]))) {
-    const papel = ticketMostrador({ ...cocina, id: venta.id, numero_venta: venta.numero_venta }, items, cocina.created_at, local);
-    tickets.push(papel, papel);
+    const pedido = { ...cocina, id: venta.id, numero_venta: venta.numero_venta };
+    tickets.push(...destinos.map(destino => ticketPedido(destino, pedido, items, cocina.created_at, local)));
     saleCocina = true;
     // Queda anotado: si esta compu también imprime comandas no la repite, y si se anula sale el aviso.
     guardarImpresas(registrarImpresa(registro, { pedido: cocina, items, tipo: 'nueva' }));
@@ -180,6 +181,5 @@ export const imprimirTicketsVenta = (
 export const imprimirPrueba = (ajustes = cargarAjustesTickets(), local = nombreDelLocal(), at = new Date().toISOString()) => {
   const item = { id: 'x', pedido_id: 'x', producto_id: 'x', cantidad: 1, precio_unitario: 4000, subtotal: 4000, observaciones: '', estado: 'pendiente', created_at: at, updated_at: at, producto: { nombre: 'PRUEBA' } } as PedidoItem;
   const venta = { id: 'PRUEBA', items: [item] } as Pedido;
-  const papel = ticketMostrador(venta, [item], at, local);
-  void mandar([papel, papel, ticketControl(venta, { fecha: at, descuento: 0, recargo: 0, total: 4000, pagos: [{ nombre: 'Efectivo', monto: 4000 }] }, local)], ajustes);
+  void mandar([...destinos.map(destino => ticketPedido(destino, venta, [item], at, local)), ticketControl(venta, { fecha: at, descuento: 0, recargo: 0, total: 4000, pagos: [{ nombre: 'Efectivo', monto: 4000 }] }, local)], ajustes);
 };
