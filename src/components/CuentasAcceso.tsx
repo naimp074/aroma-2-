@@ -4,7 +4,7 @@ import type { PageId, Profile, Rol } from '../lib/types';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { paginasPorDefecto, pantallasDelRol } from '../lib/paginas';
-import { loadUsuarios, saveUsuarios } from '../lib/usuariosStore';
+import { loadUsuarios, saveUsuarios, useUsuarios } from '../lib/usuariosStore';
 import { accesoDeCuenta, generarClave, normalizarUsuario, problemasDeCuenta, textoUltimoIngreso, usuarioValido } from '../lib/cuentaUsuario';
 
 type Cuenta = {
@@ -194,7 +194,10 @@ export default function CuentasAcceso() {
     setCargando(false);
   }, []);
 
-  useEffect(() => { void cargar(); }, [cargar]);
+  // Los que se eliminaron del personal no se muestran. Al eliminar o recuperar a alguien se vuelve a leer.
+  const eliminados = useUsuarios().filter(u => u.eliminado_at).map(u => u.id);
+  const claveEliminados = eliminados.join();
+  useEffect(() => { void cargar(); }, [cargar, claveEliminados]);
 
   const actualizar = async (cuenta: Cuenta, cambios: Partial<Pick<Cuenta, 'rol' | 'activo' | 'paginas'>>) => {
     if (!supabase || !user?.local_id) return false;
@@ -251,7 +254,7 @@ export default function CuentasAcceso() {
   };
 
   const pendientes = cuentas.filter(cuenta => !cuenta.local_id);
-  const delLocal = cuentas.filter(cuenta => cuenta.local_id);
+  const delLocal = cuentas.filter(cuenta => cuenta.local_id && !eliminados.includes(cuenta.id));
   const formularioCompleto = formulario
     && formulario.nombre.trim()
     && accesoValido(formulario.usuario)

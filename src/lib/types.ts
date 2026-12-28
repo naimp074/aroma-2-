@@ -46,6 +46,8 @@ export interface Profile {
   sueldo?: number;
   /** Cuánto gana por hora. Con él se calcula lo que se le paga por las horas del reloj. */
   valor_hora?: number;
+  /** Cuándo se lo sacó del personal. Su registro queda para el historial (ver personal.ts). */
+  eliminado_at?: string;
   created_at: string;
   updated_at: string;
 }

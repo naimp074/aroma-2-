@@ -34,7 +34,7 @@ export const useMozas = (): Profile[] =>
 export const asegurarUsuarioLocal = (perfil: Profile) => {
   const actuales = loadUsuarios();
   if (actuales.some(usuario => usuario.id === perfil.id)) {
-    saveUsuarios(actuales.map(usuario => (usuario.id === perfil.id ? { ...usuario, ...perfil, activo: true } : usuario)));
+    saveUsuarios(actuales.map(usuario => (usuario.id === perfil.id ? { ...usuario, ...perfil, activo: true, eliminado_at: undefined } : usuario)));
     return;
   }
   saveUsuarios([...actuales, { ...perfil, activo: true }]);

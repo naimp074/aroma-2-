@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, FileText, Plus, Trash2, Wallet, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, FileText, Plus, Search, Trash2, Wallet, X } from 'lucide-react';
 import type { Gasto, Profile } from '../lib/types';
 import { useAuth } from '../contexts/AuthContext';
 import { useGastos } from '../lib/gastosStore';
 import { useUsuarios } from '../lib/usuariosStore';
+import { coincideNombre } from '../lib/personal';
 import { cuentaCajaDiaId, cuentaCajaGrandeId, cuentaBancoId, loadCuentasDinero } from '../lib/finance';
 import { dayKey } from '../lib/fechas';
 import { cajaAbiertaActual, efectivoEnCajaAbierta } from '../lib/esperadoCaja';
@@ -41,6 +42,9 @@ export function PagarSueldo({ usuarioInicial, fechaInicial, onCerrar }: { usuari
   const cuentas = loadCuentasDinero().filter(c => c.activa);
   const [usuarioId, setUsuarioId] = useState(usuarioInicial || '');
   const usuario = usuarios.find(u => u.id === usuarioId);
+  const [busqueda, setBusqueda] = useState('');
+  // El elegido se ve siempre, aunque no coincida: no se le paga a alguien que no está en pantalla.
+  const encontrados = usuarios.filter(u => u.id === usuarioId || coincideNombre(u, busqueda));
   const [monto, setMonto] = useState('');
   const [fecha, setFecha] = useState(fechaInicial || dayKey());
   const [metodo, setMetodo] = useState<'efectivo' | 'transferencia' | 'partes'>('efectivo');
@@ -140,9 +144,26 @@ export function PagarSueldo({ usuarioInicial, fechaInicial, onCerrar }: { usuari
             <p className="text-sm font-medium text-slate-700 mb-2">¿A quién le pagás?</p>
             {usuarios.length === 0 ? (
               <p className="text-sm text-amber-700 bg-amber-50 rounded-xl px-3 py-2.5">Primero cargá tu personal en la pantalla Usuarios.</p>
-            ) : (
+            ) : (<>
+              <div className="relative mb-2">
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={busqueda}
+                  onChange={e => setBusqueda(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter') return;
+                    const [primero] = usuarios.filter(u => coincideNombre(u, busqueda));
+                    if (busqueda.trim() && primero) elegir(primero.id);
+                  }}
+                  aria-label="Buscar empleado"
+                  placeholder="Buscar por nombre o apellido"
+                  className={`${campo} pl-9`}
+                />
+              </div>
+              {encontrados.length === 0 && <p className="px-1 py-2 text-sm text-slate-500">No hay nadie con ese nombre.</p>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto">
-                {usuarios.map(u => {
+                {encontrados.map(u => {
                   const cobroHoy = pagadoEnElDia(gastos, u.id, fecha);
                   return (
                     <button
@@ -165,7 +186,7 @@ export function PagarSueldo({ usuarioInicial, fechaInicial, onCerrar }: { usuari
                   );
                 })}
               </div>
-            )}
+            </>)}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

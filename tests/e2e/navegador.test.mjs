@@ -533,3 +533,39 @@ test('el precio se cambia en la venta, se cobra con ese y la carta no cambia', a
   assert.deepEqual(errores, []);
   await context.close();
 });
+
+test('se busca al empleado para pagarle y se elimina o recupera del personal', async () => {
+  const { context, page, errores } = await sesion();
+  await entrar(page, 'Admin');
+  page.on('dialog', d => d.accept());
+  await page.goto(`${BASE}/#/usuarios`);
+  for (const [nombre, apellido] of [['Juan', 'Paz'], ['Ramón', 'Díaz'], ['Lucía', 'Gómez']]) {
+    await page.getByRole('button', { name: 'Nuevo Usuario' }).click();
+    await page.getByPlaceholder('Nombre', { exact: true }).fill(nombre);
+    await page.getByPlaceholder('Apellido', { exact: true }).fill(apellido);
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+  }
+  await page.getByLabel('Buscar en el personal').fill('diaz');
+  await page.getByText('Ramón Díaz').waitFor();
+  assert.equal(await page.getByText('Juan Paz').count(), 0);
+  await page.getByLabel('Buscar en el personal').fill('');
+  if (process.env.FOTO) await page.screenshot({ path: '/tmp/personal.png' });
+  await page.getByRole('button', { name: 'Eliminar a Juan Paz' }).click();
+  await page.getByText('Eliminados (1)').waitFor();
+
+  await page.goto(`${BASE}/#/gastos_pagos`);
+  await page.getByRole('button', { name: 'Pagar sueldo' }).click();
+  assert.equal(await page.getByText('Juan Paz').count(), 0, 'el eliminado no aparece para pagarle');
+  await page.getByLabel('Buscar empleado').fill('gomez');
+  await page.getByLabel('Buscar empleado').press('Enter');
+  if (process.env.FOTO) await page.screenshot({ path: '/tmp/pagar.png' });
+  assert.equal(await page.getByRole('button', { name: /Lucía Gómez/, pressed: true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: /Ramón Díaz.*pago/ }).count(), 0);
+
+  await page.goto(`${BASE}/#/usuarios`);
+  await page.getByText('Eliminados (1)').click();
+  await page.getByRole('button', { name: 'Recuperar a Juan Paz' }).click();
+  await page.getByRole('button', { name: 'Eliminar a Juan Paz' }).waitFor();
+  assert.deepEqual(errores, []);
+  await context.close();
+});
