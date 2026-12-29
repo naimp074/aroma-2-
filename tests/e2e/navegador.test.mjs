@@ -569,3 +569,20 @@ test('se busca al empleado para pagarle y se elimina o recupera del personal', a
   assert.deepEqual(errores, []);
   await context.close();
 });
+
+test('un producto sin receta se cobra con un solo toque, sin cartel de stock', async () => {
+  const { context, page, errores } = await sesion();
+  await abrirYVender(page);
+  await page.evaluate(() => {
+    const productos = JSON.parse(localStorage.getItem('restaurant-productos')).map(p => ({ ...p, receta: [], opciones: undefined }));
+    localStorage.setItem('restaurant-productos', JSON.stringify(productos));
+  });
+  await page.reload();
+  await producto(page, 'Hamburguesa').click();
+  await page.getByRole('button', { name: 'Cobrar 5.000' }).click();
+  await page.getByText('Pago registrado').waitFor({ timeout: 5000 });
+  assert.equal(await page.getByText(/no descuentan stock/).count(), 0);
+  assert.equal((await leerStore(page, 'restaurant-pagos')).length, 1);
+  assert.deepEqual(errores, []);
+  await context.close();
+});

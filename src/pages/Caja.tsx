@@ -27,7 +27,6 @@ import { anularPagoParcial, devolverEnvio, divisionEnCaja, enviosEnCaja, tienePa
 import { DividirCuenta } from '../components/DividirCuenta';
 import { sincronizarEstadoMesa } from '../lib/mesasStore';
 import { tomarPedidoACobrar } from '../lib/mesaAAbrir';
-import { descuentaStock } from '../lib/costosReceta';
 import { canalDe, cobraEnCaja, etiquetaPedido, nombresCanal } from '../lib/pedidosCanal';
 import { loadProductos } from '../lib/productosStore';
 import { nuevoId } from '../lib/ids';
@@ -227,7 +226,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   const [showClienteForm, setShowClienteForm] = useState(false);
   const [clienteDraft, setClienteDraft] = useState<Omit<ClienteFrecuente, 'id'>>(emptyCliente);
   const pagosRegistrados = usePagos();
-  const [confirmarSinReceta, setConfirmarSinReceta] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [ticketError, setTicketError] = useState('');
   const [lastPago, setLastPago] = useState<Pago | null>(null);
@@ -373,14 +371,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   const calcTotal = () => {
     if (!selectedPedido) return 0;
     return Math.max(0, selectedPedido.subtotal - descuento + recargo);
-  };
-
-  const productosSinReceta = (pedido: Pedido) => {
-    const catalogo = loadProductos();
-    return (pedido.items || [])
-      .filter(item => item.estado !== 'cancelado')
-      .map(item => catalogo.find(p => p.id === item.producto_id) || item.producto)
-      .filter((producto): producto is NonNullable<typeof producto> => Boolean(producto && !descuentaStock(producto)));
   };
 
   /**
@@ -611,7 +601,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   /** Cada venta arranca limpia: en efectivo y sin arrastrar importes de la anterior. */
   const limpiarCobro = () => {
     setACuenta(false); setAnticipoCuenta(''); setPagoError(''); setAvisoCuenta(''); setAvisoSolicitud('');
-    setConfirmarSinReceta(false);
     setMetodoPago('efectivo');
     setMontoEfectivo('');
     setMontoMixtoEfectivo(''); setMontoMixtoTransferencia(''); setMontoMixtoDebito(''); setMontoMixtoCredito('');
@@ -624,7 +613,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
     try {
       if (!enCurso) limpiarCobro();
       setDividiendo(false);
-      setConfirmarSinReceta(false);
       setPagoError('');
       setSelectedPedido(agregarAVenta(enCurso, producto, user, opciones, observaciones));
     } catch (e) {
@@ -634,7 +622,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
 
   const cambiarVenta = (cambio: () => Pedido | null) => {
     try {
-      setConfirmarSinReceta(false);
       setPagoError('');
       const final = cambio();
       if (!final) limpiarCobro();
@@ -928,13 +915,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
   const procesarCuenta = async () => {
     if (!selectedPedido || cuentaEnProceso.current) return;
     if (!selectedCliente) { setPagoError('Seleccioná un cliente guardado para pasar el consumo a su cuenta.'); return; }
-    const sinReceta = productosSinReceta(selectedPedido);
-    if (sinReceta.length && !confirmarSinReceta) {
-      setPagoError(`Estos productos no descuentan stock: ${sinReceta.map(p => p.nombre).join(', ')}. Confirmá de nuevo para continuar.`);
-      setConfirmarSinReceta(true);
-      return;
-    }
-    setConfirmarSinReceta(false);
     cuentaEnProceso.current = true; setGuardandoCuenta(true); setPagoError('');
     try {
       const resultado = await pasarPedidoACuenta({ pedido: selectedPedido, cliente_id: selectedCliente.id,
@@ -994,13 +974,6 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
       setPagoError('El monto recibido en efectivo no alcanza para completar el cobro.');
       return;
     }
-    const sinReceta = productosSinReceta(selectedPedido);
-    if (sinReceta.length && !confirmarSinReceta) {
-      setPagoError(`Estos productos no descuentan stock: ${sinReceta.map(p => p.nombre).join(', ')}. Confirmá de nuevo para continuar.`);
-      setConfirmarSinReceta(true);
-      return;
-    }
-    setConfirmarSinReceta(false);
     setPagoError('');
     if (cobroEnProceso.current) return;
     cobroEnProceso.current = true;
@@ -2398,7 +2371,7 @@ export default function Caja({ vista = 'caja', apartadoInicial = 'dia' }: CajaPr
                           key={met}
                           aria-label={met === 'cuenta' ? 'Pasar a cuenta corriente' : metodosConfig[met].label}
                           aria-pressed={activo}
-                          onClick={() => { setACuenta(met === 'cuenta'); if (met !== 'cuenta') setMetodoPago(met); setPagoError(''); setConfirmarSinReceta(false); }}
+                          onClick={() => { setACuenta(met === 'cuenta'); if (met !== 'cuenta') setMetodoPago(met); setPagoError(''); }}
                           className={`h-11 px-1 rounded-lg border-2 text-xs font-semibold leading-tight transition-colors ${
                             activo ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600 hover:border-slate-300'}`}
                         >
